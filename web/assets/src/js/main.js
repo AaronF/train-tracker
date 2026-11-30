@@ -281,6 +281,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 		return train.toHome === 1 ? '1 segment' : `${train.toHome} segments`;
 	};
 
+	// Corby trains share the fast lines south of Kettering, then turn off onto
+	// the slow pair, so they never reach Desborough. The backend gives a train
+	// a time past Desborough only if it is booked this way, so a train whose
+	// schedule is known but has no such time is left off the approach.
+	const comingThisWay = (train) => !train.info?.to || Boolean(train.info.due);
+
 	const boardRow = (position, train, status, statusClass = '') => {
 		const row = el('li', CLS.boardRow);
 		row.append(
@@ -318,7 +324,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 		// all the same length on the ground.
 		const passing = present.filter((train) => train.toHome === 0);
 		const approaching = present
-			.filter((train) => train.toHome > 0)
+			.filter((train) => train.toHome > 0 && comingThisWay(train))
 			.sort((a, b) => a.toHome - b.toHome)
 			.slice(0, ORDINALS.length);
 

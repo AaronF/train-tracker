@@ -125,7 +125,7 @@ class Board(segmentsJson: String) {
 	fun rows(): List<BoardRow> {
 		val present = segments.filter { it.id in occupied }
 		val passing = present.filter { it.toHome == 0 }
-		val approaching = present.filter { it.toHome > 0 }.sortedBy { it.toHome }.take(ORDINALS.size)
+		val approaching = present.filter { it.toHome > 0 && comingThisWay(it) }.sortedBy { it.toHome }.take(ORDINALS.size)
 
 		val rows = mutableListOf<BoardRow>()
 		if (passing.isEmpty()) rows += BoardRow("Now", null, "No train passing", "")
@@ -133,6 +133,15 @@ class Board(segmentsJson: String) {
 		if (approaching.isEmpty()) rows += BoardRow(ORDINALS[0], null, "No train approaching", "")
 		approaching.forEachIndexed { n, segment -> rows += row(ORDINALS[n], segment, due(segment)) }
 		return rows
+	}
+
+	// Corby trains share the fast lines south of Kettering, then turn off onto
+	// the slow pair, so they never reach Desborough. The backend gives a train
+	// a time past Desborough only if it is booked this way, so a train whose
+	// schedule is known but has no such time is left off the approach.
+	private fun comingThisWay(segment: Segment): Boolean {
+		val train = info[occupied.getValue(segment.id)]
+		return train?.to == null || !train.due.isNullOrEmpty()
 	}
 
 	private fun row(position: String, segment: Segment, status: String, passing: Boolean = false): BoardRow {

@@ -78,6 +78,20 @@ class BoardTest {
 	}
 
 	@Test
+	fun corbyTrainOnTheFastLineIsNotApproaching() {
+		// 1M19 is on the Down Fast south of Kettering but booked to Corby, so
+		// its schedule is known and has no time past Desborough. 6M21 behind it
+		// has no schedule at all and still counts.
+		val board = board()
+		board.apply("trains/segments/line_1", """{"SEG05": {"trains": ["1M19"]}, "SEG03": {"trains": ["6M21"]}}""")
+		board.apply("trains/info", """{"1M19": {"from": "London St Pancras", "to": "Corby", "late": 0}}""")
+
+		val rows = board.rows()
+		assertEquals(listOf("Now", "1st"), rows.map { it.position })
+		assertEquals("6M21", rows.last().headcode)
+	}
+
+	@Test
 	fun clearedSegmentLeavesTheBoard() {
 		val board = board()
 		board.apply("trains/segments/line_1", seg("SEG09", "6M21"))
