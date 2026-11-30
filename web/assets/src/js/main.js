@@ -50,7 +50,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	client.on('connect', () => {
 		console.log('Connected to broker');
-		client.subscribe('trains/segments', { qos: 0 }); // tweak QoS if needed
+		// Backend publishes one topic per line: trains/segments/line_1 .. line_4
+		client.subscribe('trains/segments/+', { qos: 0 });
 	});
 
 	// Optional: clear stale state before applying updates

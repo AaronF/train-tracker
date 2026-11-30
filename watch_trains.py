@@ -189,7 +189,9 @@ class Listener(stomp.ConnectionListener):
             to_segment(action, self.segments)
 
     def on_error(self, frame: Any) -> None:
-        logging.error("stomp_error body=%s", getattr(frame, "body", frame))
+        # Network Rail puts the reason in the "message" header; the body is usually empty.
+        headers = getattr(frame, "headers", {}) or {}
+        logging.error("stomp_error message=%s body=%s", headers.get("message"), getattr(frame, "body", frame))
 
     def on_disconnected(self) -> None:
         logging.warning("stomp_disconnected")
@@ -229,7 +231,9 @@ def make_mqtt_client() -> mqtt.Client:
         else:
             logging.error("mqtt_connect_failed reason_code=%s", reason_code)
 
-    def on_disconnect(_client: mqtt.Client, _userdata: Any, reason_code: int, _properties: Any = None) -> None:
+    # VERSION2 signature has disconnect_flags. With the wrong arity paho raises
+    # TypeError inside its network thread, killing it, so MQTT never recovers.
+    def on_disconnect(_client: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _properties: Any = None) -> None:
         if reason_code != 0:
             logging.warning("mqtt_disconnected reason_code=%s", reason_code)
 
