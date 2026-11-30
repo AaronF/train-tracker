@@ -31,6 +31,6 @@ COPY --from=web /src/web/assets/node_modules/mqtt/dist/mqtt.min.js web/assets/no
 #
 # One image, two containers:
 #   backend (default):  python watch_trains.py
-#   web UI on :1234:    python app.py
-EXPOSE 1234
+#   web UI on :4472:    python app.py
+EXPOSE 4472
 CMD ["python", "watch_trains.py"]
