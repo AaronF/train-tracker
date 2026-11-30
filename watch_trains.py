@@ -145,6 +145,14 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
             None,
         )
 
+        # A step onto a berth we don't map only takes the train off the map if
+        # it comes from the berth we have it in. Near the KG/WG boundary each
+        # TD also tracks its own copy of the other's berths (WG: K081, K191;
+        # KG: W214, W218), and the copy stepping or being interposed used to
+        # blank the train until the next real step.
+        if current_segment and not target_segment and action.get("from") not in current_segment[1]["signals"]:
+            return
+
         if current_segment:
             current_segment[1]["trains"].remove(train)
         if target_segment:

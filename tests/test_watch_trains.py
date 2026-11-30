@@ -192,3 +192,48 @@ def test_1d61_through_berth_0193_stays_on_line_1(segments):
     wt.to_segment({"descr": "1D61", "from": "0191", "to": "0193"}, segments)
     assert trains_at(segments, "0193") == ["1D61"]
     assert segments[seg_with(segments, "0193")]["name"] == "line_1"
+
+
+# Live sequences recorded 2026-11-30 ~18:15. Each TD also tracks its copy of
+# the other TD's berths near the boundary (WG: K081, K191; KG: W214, W218).
+# A step or interpose into a copy the map doesn't know is not the train
+# leaving the map.
+
+def _replay_never_vanishes(segments, steps):
+    for step in steps:
+        wt.to_segment(step, segments)
+        on_map = any("X" in seg["trains"] for seg in segments.values())
+        assert on_map, f"train vanished after {step}"
+
+
+def test_1d63_wg_copy_berths_before_desborough_keep_train(segments):
+    steps = [
+        {"area_id": "KG", "from": "0067", "to": "0081"},
+        {"area_id": "WG", "to": "K081"},                    # interpose into WG's copy
+        {"area_id": "KG", "from": "0081", "to": "0191"},
+        {"area_id": "WG", "from": "K081", "to": "K191"},    # WG copy steps on
+        {"area_id": "KG", "from": "0191", "to": "0195"},
+        {"area_id": "WG", "from": "K191", "to": "K195"},
+    ]
+    _replay_never_vanishes(segments, [dict(s, descr="X") for s in steps])
+    assert trains_at(segments, "0195") == ["X"]
+
+
+def test_1c77_kg_copy_berths_near_market_harborough_keep_train(segments):
+    steps = [
+        {"area_id": "WG", "from": "0224", "to": "0218"},
+        {"area_id": "KG", "to": "W218"},                    # interpose into KG's copy
+        {"area_id": "KG", "from": "W218", "to": "W214"},
+        {"area_id": "WG", "from": "0218", "to": "0214"},
+        {"area_id": "KG", "from": "W214", "to": "W208"},
+    ]
+    _replay_never_vanishes(segments, [dict(s, descr="X") for s in steps])
+    assert trains_at(segments, "W208") == ["X"]
+
+
+def test_kettering_x096_is_on_the_map(segments):
+    # 1C01 / 6Z76 in the 2025-07-31 capture: 0072 or 0070 -> X096, then the
+    # next step is reported from 6096 (same pattern as X098 / 6098).
+    wt.to_segment({"descr": "6Z76", "from": "0071", "to": "0070"}, segments)
+    wt.to_segment({"descr": "6Z76", "from": "0070", "to": "X096"}, segments)
+    assert trains_at(segments, "X096") == ["6Z76"]
