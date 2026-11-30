@@ -106,9 +106,15 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
             target_segment[1]["trains"].append(train)
         return
 
+    # Cancel (from only): remove the train only if it's still in the segment
+    # holding the cancelled berth. At a TD boundary the old TD cancels its copy
+    # after the new TD has already stepped the train on (KG cancels W201 after
+    # WG moves 0201 -> 0205 at Desborough), which used to blank the train
+    # until its next step.
     if "from" in action:
+        berth = action["from"]
         for segment in segments.values():
-            if train in segment["trains"]:
+            if train in segment["trains"] and berth in segment["signals"]:
                 segment["trains"].remove(train)
                 break
 

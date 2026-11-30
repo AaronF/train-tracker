@@ -124,3 +124,15 @@ def test_status_line_warns_when_feed_silent(caplog, segments):
     with caplog.at_level("INFO"):
         wt.log_status(_Conn(True), _Conn(True), listener)
     assert caplog.records[-1].levelname == "WARNING"
+
+
+def test_late_cancel_from_previous_td_does_not_remove_train(segments):
+    # Real sequence at Desborough (KG -> WG handover), seen on every train in
+    # the 2025-07-31 capture: WG steps the train on, then KG cancels its own
+    # copy of the train in the berth it has already left.
+    wt.to_segment({"descr": "6D28", "from": "0191", "to": "0195"}, segments)   # KG
+    wt.to_segment({"descr": "6D28", "from": "0195", "to": "W201"}, segments)   # KG
+    wt.to_segment({"descr": "6D28", "from": "K195", "to": "0201"}, segments)   # WG
+    wt.to_segment({"descr": "6D28", "from": "0201", "to": "0205"}, segments)   # WG
+    wt.to_segment({"descr": "6D28", "from": "W201"}, segments)                 # KG cancel
+    assert trains_at(segments, "0205") == ["6D28"]
