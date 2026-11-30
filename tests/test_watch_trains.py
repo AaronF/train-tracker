@@ -136,3 +136,20 @@ def test_late_cancel_from_previous_td_does_not_remove_train(segments):
     wt.to_segment({"descr": "6D28", "from": "0201", "to": "0205"}, segments)   # WG
     wt.to_segment({"descr": "6D28", "from": "W201"}, segments)                 # KG cancel
     assert trains_at(segments, "0205") == ["6D28"]
+
+
+# Real sequences from the 2025-07-31 capture that used to leave trains off the map.
+
+def test_line_4_kettering_x098_is_on_the_map(segments):
+    # 46 trains: 0072 -> X098 (median 150s there) -> next step reported from 6098.
+    wt.to_segment({"descr": "1H44", "from": "0093", "to": "0072"}, segments)
+    wt.to_segment({"descr": "1H44", "from": "0072", "to": "X098"}, segments)
+    assert trains_at(segments, "X098") == ["1H44"]
+    wt.to_segment({"descr": "1H44", "from": "6098", "to": "6090"}, segments)
+    assert trains_at(segments, "6090") == ["1H44"]
+
+
+def test_line_3_berth_6065_is_on_the_map(segments):
+    wt.to_segment({"descr": "1Y39", "from": "6063", "to": "6064"}, segments)
+    wt.to_segment({"descr": "1Y39", "from": "6064", "to": "6065"}, segments)
+    assert trains_at(segments, "6065") == ["1Y39"]
