@@ -264,11 +264,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 	// Where the train is from and going, when the backend knows (trains/info).
 	const service = (train) => (train.info?.to ? `${train.info.from} to ${train.info.to}` : '');
 
-	// "3 late", "2 early", "On time", or '' when no report has come in.
+	// "3 min late", "2 min early", "On time", or '' when no report has come in.
 	const running = (train) => {
 		const late = train.info?.late;
 		if (typeof late !== 'number') return '';
-		return late > 0 ? `${late} late` : late < 0 ? `${-late} early` : 'On time';
+		return late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : 'On time';
 	};
 
 	// The right-hand column for a train still on its way: its time past
