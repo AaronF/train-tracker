@@ -1,47 +1,358 @@
 // Segment layout comes from web/segments.json, the same file the backend reads,
-// so the dots and the backend's SEGxx ids can't drift apart.
+// so the diagram and the backend's SEGxx ids can't drift apart.
+
+// How the lines in segments.json are drawn. Each route is a pair of tracks.
+// segments.json lists every line from its southern end, so "far" means
+// northbound and "near" means southbound. Within a pair the northbound track
+// comes first: trains keep left, so it sits on top when the diagram runs left
+// to right, and on the left when it runs north-up.
+//
+// `places` names the segment that holds a given signal berth, so the names
+// follow the berths if segments.json is regrouped. Stations are placed from
+// the OpenTrainTimes signalling map and from where trains dwell. Desborough
+// (closed, so not on that map) is placed from train timings: it sits about
+// a quarter of a mile south of signals 195/198, inside berths 0195 and 0194.
+const ROUTES = [
+	{
+		tracks: [
+			{
+				line: 'line_1',
+				towards: 'far',
+				heading: 'Northbound',
+				places: { Wellingborough: '0027', Kettering: '0053', Desborough: '0195', 'Market Harborough': '0209' },
+			},
+			{
+				line: 'line_2',
+				towards: 'near',
+				heading: 'Southbound',
+				places: { Wellingborough: '0028', Kettering: '0054', Desborough: '0194', 'Market Harborough': '0214' },
+			},
+		],
+	},
+	{
+		tracks: [
+			{
+				line: 'line_3',
+				towards: 'far',
+				heading: 'Northbound',
+				places: { Wellingborough: '6063', Kettering: '0057', Corby: '3975' },
+			},
+			{
+				line: 'line_4',
+				towards: 'near',
+				heading: 'Southbound',
+				places: { Wellingborough: '6066', Kettering: '0059', Corby: '3962' },
+			},
+		],
+	},
+];
+
+// The place the departure board watches.
+const HOME = 'Desborough';
+
+// Named places trains pass without a station to stop at (Desborough's closed
+// in 1968). Drawn with a broken platform, so they don't read as
+// somewhere a train calls.
+const NO_STATION = new Set(['Desborough']);
+
+// The backend publishes every 5 seconds; well past that, something has stopped.
+const STALE_AFTER_MS = 30_000;
+
+// The first digit of a headcode is the class of train. `kind` picks the
+// marker colour (see the legend in index.html and --kind-* in main.css).
+const TRAIN_CLASSES = {
+	0: { type: 'Light locomotive', kind: 'other' },
+	1: { type: 'Express passenger', kind: 'express' },
+	2: { type: 'Stopping passenger', kind: 'stopping' },
+	3: { type: 'Parcels or priority empty stock', kind: 'empty' },
+	4: { type: 'Freight, up to 75 mph', kind: 'freight' },
+	5: { type: 'Empty coaching stock', kind: 'empty' },
+	6: { type: 'Freight, up to 60 mph', kind: 'freight' },
+	7: { type: 'Freight, up to 45 mph', kind: 'freight' },
+	8: { type: 'Freight, up to 35 mph', kind: 'freight' },
+	9: { type: 'Special working', kind: 'other' },
+};
+
+const trainClass = (headcode) =>
+	/^\d[A-Z]\d\d$/.test(headcode)
+		? TRAIN_CLASSES[headcode[0]]
+		: { type: 'Not a standard headcode', kind: 'other' };
+
+// Tailwind classes for the pieces built here. The track geometry itself
+// (stretch, seg, place, train, entry) is in main.css.
+const CLS = {
+	route: 'flex justify-center gap-3 wide:flex-col wide:justify-normal',
+	places: 'places flex flex-[0_1_9rem] flex-col-reverse gap-(--seg-gap) wide:flex-none wide:flex-row',
+	placeName:
+		'absolute top-1/2 right-0 -translate-y-1/2 text-[0.9375rem] leading-5 font-bold whitespace-nowrap ' +
+		'wide:top-0 wide:right-auto wide:left-1/2 wide:-translate-x-1/2 wide:translate-y-0',
+	tracks: 'flex gap-3 wide:flex-col wide:gap-2.5',
+	track: 'flex w-18 flex-none flex-col-reverse items-stretch gap-(--seg-gap) wide:w-auto wide:flex-row wide:items-center',
+	// Both ends of a track get a cap so the pair stays the same length; the
+	// end a train enters from also gets the arrow.
+	cap: 'size-3 flex-none self-center',
+	blank: 'min-h-0 min-w-0 flex-1',
+	train: 'train text-[0.8125rem] font-bold tracking-[0.03em] whitespace-nowrap text-white tabular-nums',
+	// Departure board row: position, headcode, description, status. On narrow
+	// screens the description drops to a second line under the headcode.
+	boardRow: 'grid grid-cols-[3ch_auto_1fr] items-baseline gap-x-[1.25ch] wide:grid-cols-[3ch_auto_1fr_auto]',
+	boardDesc: 'order-last col-span-full pl-[4.25ch] wide:order-none wide:col-span-1 wide:pl-0',
+	boardStatus: 'text-right whitespace-nowrap',
+	boardEmpty: 'col-span-2 wide:col-span-3',
+	cell: 'border-t border-rule py-1.5 pr-5 last:pr-0 wide:pr-10',
+	headcode: 'font-bold tracking-[0.03em] tabular-nums',
+	swatch: 'mr-2 inline-block size-3 bg-kind',
+};
+
+const el = (tag, className, text) => {
+	const node = document.createElement(tag);
+	if (className) node.className = className;
+	if (text !== undefined) node.textContent = text;
+	return node;
+};
+
+// One location name per segment: the place itself, or where it lies
+// relative to the nearest named places.
+const locateSegments = (segmentBerths, places) => {
+	const placeAt = segmentBerths.map(
+		(berths) => Object.keys(places).find((name) => berths.includes(places[name])) || null,
+	);
+	const locations = placeAt.map((name, i) => {
+		if (name) return name;
+		const before = placeAt.slice(0, i).filter(Boolean).pop();
+		const after = placeAt.slice(i + 1).find(Boolean);
+		if (before && after) return `Between ${before} and ${after}`;
+		if (after) return `South of ${after}`;
+		if (before) return `North of ${before}`;
+		return '';
+	});
+	return { placeAt, locations };
+};
+
 document.addEventListener('DOMContentLoaded', async () => {
-	const pad2 = (n) => String(n).padStart(2, '0');
+	const statusText = document.getElementById('status_text');
+	const setStatus = (state, text) => {
+		document.body.dataset.state = state;
+		statusText.textContent = text;
+	};
 
 	let layout;
 	try {
 		layout = await fetch('segments.json', { cache: 'no-cache' }).then((r) => r.json());
 	} catch (err) {
 		console.error('Could not load segments.json', err);
+		setStatus('error', 'Couldn’t load the track layout. Reload to try again.');
 		return;
 	}
 
-	const lines = Object.entries(layout).map(([name, segments]) => ({
-		node: document.getElementById(name),
-		segments,
-	}));
-
-	// Build dots + a fast lookup
-	const segmentMap = {};
+	// SEG00, SEG01, ... numbered in file order across all lines, as the backend does.
+	const idsByLine = {};
 	let segIndex = 0;
-
-	for (const line of lines) {
-		if (!line.node) {
-			segIndex += line.segments.length; // keep SEGxx ids aligned with the backend
-			continue;
-		}
-		const frag = document.createDocumentFragment();
-
-		for (const _ of line.segments) {
-			const id = `SEG${pad2(segIndex++)}`;
-			const dot = document.createElement('div');
-			dot.id = id;
-			dot.className = 'segment block h-6 w-14 px-1 rounded-full bg-white text-sm leading-6 text-center text-black [&.active]:bg-green-300';
-			frag.appendChild(dot);
-			segmentMap[id] = dot; // build map as we go
-		}
-		line.node.appendChild(frag);
+	for (const [line, lineSegments] of Object.entries(layout)) {
+		idsByLine[line] = lineSegments.map(() => `SEG${String(segIndex++).padStart(2, '0')}`);
 	}
+
+	// --- Diagram ---
+	const segments = {}; // SEGxx -> { node, label, heading, towards, location }
+	const order = []; // SEGxx ids in the order the train list shows them
+	const diagram = document.getElementById('diagram');
+
+	// The two tracks of a pair are divided into different numbers of segments
+	// between the same two places. To keep each place lined up across the pair,
+	// a track is drawn as stretches (before a place, the place, between places,
+	// ...) and each stretch takes the width of the longer track's stretch.
+	const toStretches = (placeAt) => {
+		const stretches = [[]];
+		placeAt.forEach((name, i) => {
+			if (name) stretches.push([i], []);
+			else stretches[stretches.length - 1].push(i);
+		});
+		return stretches;
+	};
+
+	const stretchNode = (share) => {
+		const node = el('div', 'stretch');
+		node.style.setProperty('--share', share);
+		return node;
+	};
+
+	for (const route of ROUTES) {
+		const routeNode = el('section', CLS.route);
+		const tracks = el('div', CLS.tracks);
+
+		const located = route.tracks.map((track) => ({
+			track,
+			ids: idsByLine[track.line] || [],
+			...locateSegments(layout[track.line] || [], track.places),
+		}));
+		for (const t of located) t.stretches = toStretches(t.placeAt);
+		const shares = located[0].stretches.map((_, n) =>
+			Math.max(1, ...located.map((t) => (t.stretches[n] || []).length)),
+		);
+
+		// Place names run along the top of the pair.
+		const names = el('div', CLS.places);
+		names.append(el('span', CLS.cap));
+		located[0].stretches.forEach((indexes, n) => {
+			const node = stretchNode(shares[n]);
+			const name = located[0].placeAt[indexes[0]];
+			if (name) node.append(el('span', CLS.placeName, name));
+			names.append(node);
+		});
+		names.append(el('span', CLS.cap));
+		routeNode.append(names);
+
+		for (const { track, ids, placeAt, locations, stretches } of located) {
+			const trackNode = el('div', CLS.track);
+			trackNode.dataset.towards = track.towards;
+			trackNode.append(el('span', track.towards === 'far' ? `${CLS.cap} entry` : CLS.cap));
+
+			stretches.forEach((indexes, n) => {
+				const node = stretchNode(shares[n] ?? indexes.length);
+				// A shorter track just stops short at either end of the diagram.
+				const blanks = Array.from({ length: (shares[n] ?? 0) - indexes.length }, () => el('div', CLS.blank));
+				const isEnd = n === 0 || n === stretches.length - 1;
+				if (isEnd && n === 0) node.append(...blanks);
+
+				for (const i of indexes) {
+					const id = ids[i];
+					const segNode = el('div', !placeAt[i] ? 'seg' : NO_STATION.has(placeAt[i]) ? 'seg place no-station' : 'seg place');
+					const label = el('span', CLS.train);
+					segNode.append(label);
+					node.append(segNode);
+					// Segments still to go before this track reaches HOME: positive on
+					// the approach, 0 there, negative once past. null if it never does.
+					const homeIndex = placeAt.indexOf(HOME);
+					const toHome = homeIndex < 0 ? null : track.towards === 'far' ? homeIndex - i : i - homeIndex;
+					segments[id] = { node: segNode, label, heading: track.heading, location: locations[i], toHome };
+					order.push(id);
+				}
+
+				if (isEnd && n !== 0) node.append(...blanks);
+				trackNode.append(node);
+			});
+
+			trackNode.append(el('span', track.towards === 'near' ? `${CLS.cap} entry` : CLS.cap));
+			tracks.append(trackNode);
+		}
+
+		routeNode.append(tracks);
+		diagram.append(routeNode);
+	}
+
+	// --- Passing Desborough + train list ---
+	const occupied = new Map(); // SEGxx -> headcode
+	const homeSection = document.getElementById('desborough');
+	const boardRows = document.getElementById('board_rows');
+	const boardClock = document.getElementById('board_clock');
+
+	const boardRow = (position, train, status, statusClass = '') => {
+		const row = el('li', CLS.boardRow);
+		row.append(
+			el('span', '', position),
+			el('span', '', train.headcode),
+			el('span', CLS.boardDesc, `${train.type}, ${train.heading.toLowerCase()}`),
+			el('span', `${CLS.boardStatus} ${statusClass}`, status),
+		);
+		return row;
+	};
+
+	const boardEmptyRow = (position, message) => {
+		const row = el('li', CLS.boardRow);
+		row.append(el('span', '', position), el('span', CLS.boardEmpty, message));
+		return row;
+	};
+
+	const ORDINALS = ['1st', '2nd'];
+
+	const trainsSection = document.getElementById('trains');
+	const trainCount = document.getElementById('train_count');
+	const trainTable = document.getElementById('train_table');
+	const trainRows = document.getElementById('train_rows');
+
+	const renderTrains = () => {
+		const present = order
+			.filter((id) => occupied.has(id))
+			.map((id) => ({ headcode: occupied.get(id), ...trainClass(occupied.get(id)), ...segments[id] }));
+
+		// Board: trains passing now, then the closest ones still on their way,
+		// from either direction. Closeness is counted in segments, which are not
+		// all the same length on the ground.
+		const passing = present.filter((train) => train.toHome === 0);
+		const approaching = present
+			.filter((train) => train.toHome > 0)
+			.sort((a, b) => a.toHome - b.toHome)
+			.slice(0, ORDINALS.length);
+
+		boardRows.replaceChildren(
+			...(passing.length
+				? passing.map((train) => boardRow('Now', train, 'Passing', 'text-led-green'))
+				: [boardEmptyRow('Now', 'No train passing')]),
+			...(approaching.length
+				? approaching.map((train, n) =>
+						boardRow(ORDINALS[n], train, train.toHome === 1 ? '1 segment' : `${train.toHome} segments`),
+					)
+				: [boardEmptyRow(ORDINALS[0], 'No train approaching')]),
+		);
+		homeSection.hidden = false;
+
+		const rows = present.map((train) => {
+			const row = el('tr');
+			const code = el('td', `${CLS.cell} ${CLS.headcode}`);
+			const swatch = el('span', CLS.swatch);
+			swatch.dataset.kind = train.kind;
+			code.append(swatch, train.headcode);
+			row.append(
+				code,
+				el('td', CLS.cell, train.type),
+				el('td', CLS.cell, train.location),
+				el('td', CLS.cell, train.heading),
+			);
+			return row;
+		});
+
+		trainCount.textContent =
+			rows.length === 0 ? 'No trains on these lines right now'
+			: rows.length === 1 ? '1 train on these lines'
+			: `${rows.length} trains on these lines`;
+		trainRows.replaceChildren(...rows);
+		trainTable.hidden = rows.length === 0;
+		trainsSection.hidden = false;
+	};
+
+	// --- Status ---
+	let connected = false;
+	let everConnected = false;
+	let lastDataAt = 0;
+
+	const age = (ms) => {
+		const seconds = Math.round(ms / 1000);
+		return seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
+	};
+
+	const renderStatus = () => {
+		if (!connected) {
+			if (everConnected) setStatus('offline', 'Connection lost. Reconnecting.');
+			else setStatus('connecting', 'Connecting');
+			return;
+		}
+		if (!lastDataAt) {
+			setStatus('waiting', 'Connected. Waiting for the first update.');
+			return;
+		}
+		const sinceData = Date.now() - lastDataAt;
+		if (sinceData > STALE_AFTER_MS) {
+			setStatus('stale', `No update for ${age(sinceData)}. The tracker may have stopped.`);
+		} else {
+			setStatus('live', `Live. Updated ${new Date(lastDataAt).toLocaleTimeString('en-GB')}`);
+		}
+	};
 
 	// --- MQTT ---
 	const cfg = window.MQTT_CONFIG || {};
 	if (!cfg.host || !cfg.port) {
 		console.error('MQTT_CONFIG missing host/port');
+		setStatus('error', 'No MQTT broker is configured. Set MQTT_HOST in .env and restart the web server.');
 		return;
 	}
 
@@ -54,18 +365,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 	});
 
 	client.on('connect', () => {
-		console.log('Connected to broker');
-		// Backend publishes one topic per line: trains/segments/line_1 .. line_4
+		connected = true;
+		everConnected = true;
+		// Backend publishes one retained topic per line: trains/segments/line_1 .. line_4
 		client.subscribe('trains/segments/+', { qos: 0 });
+		renderStatus();
 	});
 
-	// Optional: clear stale state before applying updates
-	const clearAll = () => {
-		for (const el of Object.values(segmentMap)) {
-			el.classList.remove('active');
-			el.textContent = '';
-		}
-	};
+	client.on('close', () => {
+		connected = false;
+		renderStatus();
+	});
+
+	client.on('error', (err) => console.error('MQTT error', err));
 
 	client.on('message', (_topic, message) => {
 		let data;
@@ -78,43 +390,39 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 		if (!data || typeof data !== 'object') return;
 
-		// If payload is full-state, uncomment next line to avoid stale actives:
-		// clearAll();
-
-		const last_data_span = document.getElementById('last_data');
-		if (last_data_span){
-			last_data_span.textContent = new Date().today() + " @ " + new Date().timeNow();
-		} else {
-			console.log("Data received", new Date().today() + " @ " + new Date().timeNow());
-		}
-
-		for (const [key, value] of Object.entries(data)) {
-			const el = segmentMap[key];
-			if (!el) continue;
+		for (const [id, value] of Object.entries(data)) {
+			const segment = segments[id];
+			if (!segment) continue;
 
 			const trains = Array.isArray(value?.trains) ? value.trains : [];
 			if (trains.length > 0) {
-				el.classList.add('active');
-				el.textContent = String(trains[0]);
+				const headcode = String(trains[0]);
+				occupied.set(id, headcode);
+				segment.node.classList.add('occupied');
+				segment.label.textContent = headcode;
+				segment.label.dataset.kind = trainClass(headcode).kind;
 			} else {
-				el.classList.remove('active');
-				el.textContent = '';
+				occupied.delete(id);
+				segment.node.classList.remove('occupied');
+				segment.label.textContent = '';
 			}
 		}
+
+		lastDataAt = Date.now();
+		renderTrains();
+		renderStatus();
 	});
+
+	// Keeps the "no update for..." age and the board clock moving.
+	const tick = () => {
+		renderStatus();
+		boardClock.textContent = new Date().toLocaleTimeString('en-GB');
+	};
+	tick();
+	setInterval(tick, 1000);
 
 	// Clean up on page exit
 	window.addEventListener('beforeunload', () => {
 		try { client.end(true); } catch { }
 	});
 });
-
-// For todays date;
-Date.prototype.today = function () {
-	return ((this.getDate() < 10) ? "0" : "") + this.getDate() + "/" + (((this.getMonth() + 1) < 10) ? "0" : "") + (this.getMonth() + 1) + "/" + this.getFullYear();
-}
-
-// For the time now
-Date.prototype.timeNow = function () {
-	return ((this.getHours() < 10) ? "0" : "") + this.getHours() + ":" + ((this.getMinutes() < 10) ? "0" : "") + this.getMinutes() + ":" + ((this.getSeconds() < 10) ? "0" : "") + this.getSeconds();
-}

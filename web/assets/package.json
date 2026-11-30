@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@fontsource-variable/doto": "^5.3.0",
     "@tailwindcss/cli": "^4.1.11",
     "mqtt": "^5.14.0",
     "tailwindcss": "^4.1.11"
@@ -10,7 +11,8 @@
     "build:js": "esbuild ./src/js/*.js --outdir=./dist/js --bundle --minify --sourcemap",
     "watch:js": "esbuild ./src/js/*.js --outdir=./dist/js --bundle --minify --sourcemap --watch",
     "watch": "concurrently \"npm:watch:css\" \"npm:watch:js\"",
-    "build": "concurrently \"npm:build:css\" \"npm:build:js\""
+    "build:fonts": "mkdir -p ./dist/fonts && cp ./node_modules/@fontsource-variable/doto/files/doto-latin-wght-normal.woff2 ./dist/fonts/",
+    "build": "concurrently \"npm:build:css\" \"npm:build:js\" \"npm:build:fonts\""
   },
   "devDependencies": {
     "concurrently": "^9.2.0",

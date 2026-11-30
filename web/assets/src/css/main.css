@@ -1,1 +1,267 @@
 @import "tailwindcss" source("../../..");
+
+/*
+ * A signal-box track diagram: grey panel, dark rails split into sections,
+ * an occupied section lit in Midland Railway crimson lake with the train's
+ * headcode. Type is the Helvetica that British Rail's Rail Alphabet was
+ * drawn from, so nothing has to be downloaded.
+ *
+ * Page layout and type are Tailwind utilities in index.html and main.js.
+ * This file holds the theme, and the track geometry utilities can't express
+ * cleanly (rails, platforms, arrow-pointed train markers).
+ */
+
+/* --- Theme --------------------------------------------------------------- */
+
+@theme {
+	--font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+	/* The departure board: Doto, a typeface drawn as a dot matrix. */
+	--font-board: "Doto Variable", ui-monospace, Menlo, monospace;
+	--color-board: #0a0a0a;
+	--color-led-amber: #ffb000;
+	--color-led-green: #6ee03c;
+
+	/* Below this the diagram runs north-up, one column per track; from here
+	   it runs left to right. Seventeen segments can't hold a headcode across
+	   a phone. */
+	--breakpoint-wide: 54rem;
+}
+
+/* Colours follow the system light/dark setting, so the utilities
+   (bg-panel, text-muted, border-rule, bg-kind, ...) point at variables. */
+@theme inline {
+	--color-panel: var(--panel);
+	--color-rail: var(--rail);
+	--color-ink: var(--ink);
+	--color-muted: var(--muted);
+	--color-rule: var(--rule);
+	--color-platform: var(--platform);
+	--color-lamp: var(--lamp-housing);
+	--color-aspect-green: #27b463;
+	--color-aspect-yellow: #f2b90f;
+	--color-aspect-red: #e5352a;
+	/* The colour for whatever data-kind is set on the element or an ancestor. */
+	--color-kind: var(--kind, var(--kind-other));
+}
+
+:root {
+	--panel: #dde2de;
+	--rail: #30383b;
+	--ink: #15191b;
+	--muted: #556064;
+	--rule: #b7c0bb;
+	--platform: #8b9690;
+	--lamp-housing: #15191b;
+	/* Train markers by type. Express keeps the crimson lake. All take white text. */
+	--kind-express: #8c1c2e;
+	--kind-stopping: #1d5c96;
+	--kind-freight: #8a5a00;
+	--kind-empty: #5b4a8a;
+	--kind-other: #454f53;
+
+	--seg-gap: 3px;
+	--seg-length: 1.875rem; /* one segment, along the track, when north-up */
+	--rail-weight: 4px;
+	--point: 7px; /* depth of the arrow point on a train marker */
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--panel: #171c1e;
+		--rail: #7b868a;
+		--ink: #eef1ef;
+		--muted: #9ca7aa;
+		--rule: #333c40;
+		--platform: #b9c2c5;
+		--lamp-housing: #000000;
+		--kind-express: #c0364a;
+		--kind-stopping: #2f74bd;
+		--kind-freight: #9a6a0c;
+		--kind-empty: #7a66b8;
+		--kind-other: #5f6b70;
+	}
+}
+
+[data-kind="express"] { --kind: var(--kind-express); }
+[data-kind="stopping"] { --kind: var(--kind-stopping); }
+[data-kind="freight"] { --kind: var(--kind-freight); }
+[data-kind="empty"] { --kind: var(--kind-empty); }
+[data-kind="other"] { --kind: var(--kind-other); }
+
+/* --- Departure board ------------------------------------------------------ */
+
+/* Copied into dist/fonts by `npm run build:fonts`. */
+@font-face {
+	font-family: "Doto Variable";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url("../fonts/doto-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+@layer components {
+	/* The glow of lit LEDs. */
+	.led { text-shadow: 0 0 0.35em color-mix(in srgb, currentColor 55%, transparent); }
+
+	/* Positions are only trustworthy while updates are arriving. */
+	body:not([data-state="live"]) .board-rows { opacity: 0.4; }
+}
+
+/* --- Track geometry ------------------------------------------------------
+   Written north-up first (each track a column, south at the bottom), then
+   turned left-to-right at the `wide` breakpoint. data-towards on the track
+   is "far" (northbound) or "near" (southbound). */
+
+@layer components {
+	/* A stretch of track: the segments before, at, or between named places.
+	   --share is how many segments long it is drawn, taken from whichever
+	   track of the pair has more, so places line up across the pair. */
+	.stretch {
+		position: relative;
+		display: flex;
+		flex: none;
+		flex-direction: column-reverse;
+		gap: var(--seg-gap);
+		height: calc(var(--share) * var(--seg-length) + (var(--share) - 1) * var(--seg-gap));
+
+		@variant wide {
+			flex: var(--share) 1 calc((var(--share) - 1) * var(--seg-gap));
+			flex-direction: row;
+			min-width: 0;
+			height: auto;
+		}
+	}
+
+	.places .stretch {
+		@variant wide { height: 1.25rem; }
+	}
+
+	/* The arrow at the end a train enters from. */
+	.entry {
+		background: var(--muted);
+		clip-path: polygon(15% 0, 85% 50%, 15% 100%);
+		rotate: -90deg;
+
+		[data-towards="near"] > & { rotate: 90deg; }
+
+		@variant wide {
+			rotate: none;
+
+			[data-towards="near"] > & { rotate: 180deg; }
+		}
+	}
+
+	.seg {
+		position: relative;
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+
+		@variant wide { height: 1.625rem; }
+
+		/* The rail. */
+		&::before {
+			content: "";
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 50%;
+			width: var(--rail-weight);
+			translate: -50% 0;
+			background: var(--rail);
+
+			@variant wide {
+				top: 50%;
+				bottom: auto;
+				left: 0;
+				right: 0;
+				width: auto;
+				height: var(--rail-weight);
+				translate: 0 -50%;
+			}
+		}
+	}
+
+	/* A platform beside the track marks the segment a named place is in. It
+	   sits just outside the segment, on the outer side of each track of the
+	   pair, so it stays visible with a train alongside. */
+	.seg.place::after {
+		content: "";
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: -0.5rem;
+		width: 0.3125rem;
+		background: var(--platform);
+
+		@variant wide {
+			top: -0.5rem;
+			bottom: auto;
+			left: 0;
+			right: 0;
+			width: auto;
+			height: 0.3125rem;
+		}
+	}
+
+	/* A place with no station gets a broken platform. */
+	.seg.place.no-station::after {
+		background: repeating-linear-gradient(to bottom, var(--platform) 0 3px, transparent 3px 6px);
+
+		@variant wide {
+			background: repeating-linear-gradient(to right, var(--platform) 0 4px, transparent 4px 8px);
+		}
+	}
+
+	[data-towards="near"] .seg.place::after {
+		left: auto;
+		right: -0.5rem;
+
+		@variant wide {
+			top: auto;
+			bottom: -0.5rem;
+			left: 0;
+			right: 0;
+		}
+	}
+
+	/* The train in a segment: a block in its type colour, pointed the way it
+	   is travelling. Hidden until the segment is occupied. */
+	.train {
+		display: none;
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+		background: var(--kind, var(--kind-other));
+
+		.occupied > & { display: flex; }
+
+		/* Positions are only trustworthy while updates are arriving. */
+		body:not([data-state="live"]) & { opacity: 0.4; }
+
+		[data-towards="far"] & {
+			padding: var(--point) 0 0;
+			clip-path: polygon(0 var(--point), 50% 0, 100% var(--point), 100% 100%, 0 100%);
+		}
+
+		[data-towards="near"] & {
+			padding: 0 0 var(--point);
+			clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--point)), 50% 100%, 0 calc(100% - var(--point)));
+		}
+
+		@variant wide {
+			[data-towards="far"] & {
+				padding: 0 var(--point) 0 0;
+				clip-path: polygon(0 0, calc(100% - var(--point)) 0, 100% 50%, calc(100% - var(--point)) 100%, 0 100%);
+			}
+
+			[data-towards="near"] & {
+				padding: 0 0 0 var(--point);
+				clip-path: polygon(var(--point) 0, 100% 0, 100% 100%, var(--point) 100%, 0 50%);
+			}
+		}
+	}
+}
