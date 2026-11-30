@@ -239,34 +239,20 @@ def make_mqtt_client() -> mqtt.Client:
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
+
+    if not MQTT_HOST:
+        logging.warning("mqtt_disabled reason=no_MQTT_HOST")
+        return client
+
+    # Set the host BEFORE starting the network thread, and let paho own all
+    # reconnects. Starting the thread first meant its first reconnect() saw an
+    # empty host, raised ValueError (paho only catches OSError) and the thread
+    # died for good -- whenever the STOMP connect took >1s, as it does in Docker.
+    client.reconnect_delay_set(min_delay=RETRY_BACKOFF_START, max_delay=RETRY_BACKOFF_MAX)
+    logging.info("mqtt_connect_attempt host=%s port=%s", MQTT_HOST, MQTT_PORT)
+    client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=20)
     client.loop_start()
     return client
-
-
-def ensure_mqtt_connection(client: mqtt.Client, retry_state: dict[str, Any]) -> None:
-    if not MQTT_HOST:
-        return
-
-    if client.is_connected():
-        return
-
-    now = time.time()
-    if now < retry_state["next_try_at"]:
-        return
-
-    try:
-        if retry_state["ever_connected"]:
-            logging.info("mqtt_connect_attempt mode=reconnect host=%s port=%s", MQTT_HOST, MQTT_PORT)
-            client.reconnect()
-        else:
-            logging.info("mqtt_connect_attempt mode=initial host=%s port=%s", MQTT_HOST, MQTT_PORT)
-            client.connect(MQTT_HOST, MQTT_PORT, keepalive=20)
-
-        retry_state["ever_connected"] = True
-        reset_retry(retry_state)
-    except Exception as exc:
-        logging.error("mqtt_connect_failed error=%s", exc)
-        schedule_retry(retry_state, now, "mqtt_reconnect_scheduled")
 
 
 def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
@@ -278,7 +264,6 @@ def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
 # Main loop
 def main() -> None:
     mqtt_client = make_mqtt_client()
-    mqtt_retry = new_retry_state()
 
     stomp_conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
     stomp_conn.set_listener("", Listener(stomp_conn, DESTINATION, SEGMENTS))
@@ -287,7 +272,6 @@ def main() -> None:
     try:
         while True:
             ensure_stomp_connection(stomp_conn, stomp_retry)
-            ensure_mqtt_connection(mqtt_client, mqtt_retry)
 
             print("\n//// TRAINS ////", datetime.datetime.now().strftime("%H:%M:%S"))
             print_segments(SEGMENTS)
