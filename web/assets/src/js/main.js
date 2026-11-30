@@ -1,25 +1,30 @@
-const line_1 = "0021|0023|0026,0027|0608,0039|0042,0045|0046,0049|0052,0053|0066,0067|0074,0081|0191|0192,0195,K195|0196,0201,W201|0202,0205|0206|0212,0209|0216,0221";
-const line_2 = "0022|0024|0028,0607|0034|0044,0047|0048,0051|0054,0055|0068,0069|0076,0083|0193|0194,0197|0198,0203|0204,0207,K204|0208,W208|0214,0211|0218,0223";
-const line_3 = "6059|6061|6064,6063|6055|6072,6073|6076,6075|6082,6079|6086|6096,0057|0070,0071|3951|3953|3955|3957|3959|3975|3977";
-const line_4 = "6058|6060|6066,6069|6074|6080|6084|6090,6083|6092|6098,0059|0072,0093|0078|3952|3954|3958|3962,3973|3970|3974|3976";
-
-document.addEventListener('DOMContentLoaded', () => {
+// Segment layout comes from web/segments.json, the same file the backend reads,
+// so the dots and the backend's SEGxx ids can't drift apart.
+document.addEventListener('DOMContentLoaded', async () => {
 	const pad2 = (n) => String(n).padStart(2, '0');
-	const splitSegments = (s) => s.split('|'); // only split on pipes
 
-	const lines = [
-		{ node: document.getElementById('line_1'), segments: splitSegments(line_1) },
-		{ node: document.getElementById('line_2'), segments: splitSegments(line_2) },
-		{ node: document.getElementById('line_3'), segments: splitSegments(line_3) },
-		{ node: document.getElementById('line_4'), segments: splitSegments(line_4) },
-	];
+	let layout;
+	try {
+		layout = await fetch('segments.json', { cache: 'no-cache' }).then((r) => r.json());
+	} catch (err) {
+		console.error('Could not load segments.json', err);
+		return;
+	}
+
+	const lines = Object.entries(layout).map(([name, segments]) => ({
+		node: document.getElementById(name),
+		segments,
+	}));
 
 	// Build dots + a fast lookup
 	const segmentMap = {};
 	let segIndex = 0;
 
 	for (const line of lines) {
-		if (!line?.node) continue;
+		if (!line.node) {
+			segIndex += line.segments.length; // keep SEGxx ids aligned with the backend
+			continue;
+		}
 		const frag = document.createDocumentFragment();
 
 		for (const _ of line.segments) {

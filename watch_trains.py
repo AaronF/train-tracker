@@ -37,6 +37,11 @@ MQTT_TOPIC_BASE = "trains/segments"
 RETRY_BACKOFF_START = 1
 RETRY_BACKOFF_MAX = 60
 PUBLISH_INTERVAL_SECONDS = 5
+
+# Text map of every line each publish. On by default in a terminal, off under
+# Docker (no TTY), where it buried real log lines. PRINT_SEGMENTS=1/0 overrides.
+_print_env = os.getenv("PRINT_SEGMENTS")
+PRINT_SEGMENTS = sys.stdout.isatty() if _print_env is None else _print_env.lower() in ("1", "true", "yes")
 # =====================
 
 # LOG_FILE unset -> connection.log (local runs). LOG_FILE="" -> stdout (Docker).
@@ -258,7 +263,8 @@ def make_mqtt_client() -> mqtt.Client:
 def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
     for line_name, payload in build_line_payloads(segments).items():
         topic = f"{MQTT_TOPIC_BASE}/{line_name}"
-        client.publish(topic, json.dumps(payload), qos=0, retain=False)
+        # Retained so a freshly loaded UI shows the current state immediately.
+        client.publish(topic, json.dumps(payload), qos=0, retain=True)
 
 
 # Main loop
@@ -273,8 +279,9 @@ def main() -> None:
         while True:
             ensure_stomp_connection(stomp_conn, stomp_retry)
 
-            print("\n//// TRAINS ////", datetime.datetime.now().strftime("%H:%M:%S"))
-            print_segments(SEGMENTS)
+            if PRINT_SEGMENTS:
+                print("\n//// TRAINS ////", datetime.datetime.now().strftime("%H:%M:%S"))
+                print_segments(SEGMENTS)
 
             if mqtt_client.is_connected():
                 try:

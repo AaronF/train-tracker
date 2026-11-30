@@ -33,15 +33,23 @@ Copy `.env.sample` to `.env` and set:
 - `MQTT_PASSWORD`
 - Optional: `MQTT_PORT` (defaults to `1883`)
 
-### 2) Frontend MQTT config (`web/assets/config.js`)
+### 2) Web UI
 
-Set:
+`app.py` generates `assets/config.js` from the same `.env`: it reuses `MQTT_HOST`, `MQTT_USERNAME` and `MQTT_PASSWORD` and connects over WebSockets.
 
-- `host`
-- `port` (WebSocket listener port)
-- `username`
-- `password`
-- `secure` (`true` for `wss`, `false` for `ws`)
+- Optional: `MQTT_WS_PORT` (defaults to `1884`), `MQTT_WS_SECURE` (`true` for `wss`)
+- Optional overrides if the browser needs different details: `MQTT_WS_HOST`, `MQTT_WS_USERNAME`, `MQTT_WS_PASSWORD`
+- Optional: `WEB_PORT` (defaults to `1234`)
+
+Build the front-end assets once (and after editing `web/assets/src`):
+
+```bash
+cd web/assets && npm ci && npm run build
+```
+
+### 3) Segment layout
+
+`web/segments.json` is the single source of truth for which signal berths make up each segment. The backend and the UI both read it, and segment ids (`SEG00`, `SEG01`, ...) are numbered in file order.
 
 ## Run
 
@@ -54,6 +62,8 @@ source venv/bin/activate
 python3 watch_trains.py
 ```
 
+The text map of every line is printed when run in a terminal. Set `PRINT_SEGMENTS=0` or `PRINT_SEGMENTS=1` to override.
+
 ### Terminal 2: web server
 
 ```bash
@@ -65,20 +75,32 @@ Open:
 
 - `http://localhost:1234`
 
+## Tests
+
+```bash
+pip install pytest
+pytest -q tests
+```
+
+CI runs these before every image build.
+
 ## Notes / Gotchas
 
-- The UI currently subscribes to MQTT topic `trains/segments` in `web/assets/dist/js/main.js`.
-- `watch_trains.py` publishes per-line snapshots every 5 seconds:
-  `trains/segments/line_1`, `trains/segments/line_2`, `trains/segments/line_3`, `trains/segments/line_4`.
-- If topics are not aligned, the UI will load but not update.
+- `watch_trains.py` publishes a retained per-line snapshot every 5 seconds to
+  `trains/segments/line_1` ... `trains/segments/line_4`. The UI subscribes to `trains/segments/+`.
 
 ## Docker (Unraid)
 
-Every push to `main` builds `ghcr.io/aaronf/train-tracker:latest` via `.github/workflows/build.yml`. The image runs `watch_trains.py` only.
+Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:latest` via `.github/workflows/build.yml`. One image runs two containers:
 
-- Mount your `.env` read-only at `/app/.env` (or pass the variables as plain env vars).
+| Container | Command | Port |
+|---|---|---|
+| `watch-trains` | default (`python watch_trains.py`) | none |
+| `train-tracker-web` | `python app.py` (Unraid "Post Arguments") | 1234 |
+
+- Mount your `.env` read-only at `/app/.env` in both (or pass the variables as plain env vars).
 - Logs go to stdout: `docker logs watch-trains`.
-- To update: Unraid Docker tab → "Check for Updates" → apply.
+- To update: Unraid Docker tab, container menu, **Update**. "Check for Updates" can wrongly report up-to-date.
 
 ## Troubleshooting
 

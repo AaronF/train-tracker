@@ -14,3 +14,9 @@ __pycache__/
 td_test_data*
 nearby_trains.json
 web/assets/node_modules/
+
+# Built in the image's web stage. config.js holds MQTT credentials and is now
+# served by app.py from the environment instead.
+web/assets/dist/
+web/assets/config.js
+tests/

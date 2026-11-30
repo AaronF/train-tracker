@@ -1,0 +1,97 @@
+import re
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+import segment_maker
+import watch_trains as wt
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def segments():
+    return segment_maker.make_segments()
+
+
+def seg_with(segments, signal):
+    return next(sid for sid, seg in segments.items() if signal in seg["signals"])
+
+
+def trains_at(segments, signal):
+    return segments[seg_with(segments, signal)]["trains"]
+
+
+# --- segment layout -------------------------------------------------------
+
+def test_no_signal_in_two_segments(segments):
+    counts = Counter(sig for seg in segments.values() for sig in seg["signals"])
+    assert [s for s, n in counts.items() if n > 1] == []
+
+
+def test_every_line_has_a_container_in_the_ui():
+    html = (ROOT / "web" / "index.html").read_text()
+    ids = set(re.findall(r'id="(line_\d+)"', html))
+    assert set(segment_maker.load_lines()) == ids
+
+
+def test_line_payloads_cover_every_segment(segments):
+    payloads = wt.build_line_payloads(segments)
+    assert sum(len(p) for p in payloads.values()) == len(segments)
+    assert set(payloads) == set(segment_maker.load_lines())
+
+
+# --- train movement -------------------------------------------------------
+
+def test_train_steps_into_segment(segments):
+    wt.to_segment({"descr": "1A23", "from": "0019", "to": "0021"}, segments)
+    assert trains_at(segments, "0021") == ["1A23"]
+
+
+def test_train_moves_between_segments(segments):
+    wt.to_segment({"descr": "1A23", "to": "0021"}, segments)
+    wt.to_segment({"descr": "1A23", "from": "0021", "to": "0023"}, segments)
+    assert trains_at(segments, "0021") == []
+    assert trains_at(segments, "0023") == ["1A23"]
+
+
+def test_train_leaving_mapped_area_is_removed(segments):
+    wt.to_segment({"descr": "1A23", "to": "0021"}, segments)
+    wt.to_segment({"descr": "1A23", "from": "0021", "to": "9999"}, segments)
+    assert all("1A23" not in seg["trains"] for seg in segments.values())
+
+
+def test_cancel_with_only_from_removes_train(segments):
+    wt.to_segment({"descr": "1A23", "to": "0021"}, segments)
+    wt.to_segment({"descr": "1A23", "from": "0021"}, segments)
+    assert trains_at(segments, "0021") == []
+
+
+def test_new_train_replaces_stale_occupant(segments):
+    wt.to_segment({"descr": "OLD1", "to": "0021"}, segments)
+    wt.to_segment({"descr": "NEW1", "to": "0021"}, segments)
+    assert trains_at(segments, "0021") == ["NEW1"]
+
+
+def test_action_without_descr_is_ignored(segments):
+    wt.to_segment({"to": "0021"}, segments)
+    assert trains_at(segments, "0021") == []
+
+
+# --- TD batch filtering ---------------------------------------------------
+
+def test_extract_keeps_only_our_areas_and_c_class():
+    batch = [
+        {"CA_MSG": {"area_id": "KG", "descr": "1A23", "from": "0019", "to": "0021"}},
+        {"CA_MSG": {"area_id": "ZZ", "descr": "9Z99", "to": "0021"}},
+        {"SF_MSG": {"area_id": "KG", "address": "01", "data": "ff"}},
+        {"CC_MSG": {"area_id": "WG", "descr": "2B34", "to": "0023"}},
+    ]
+    descrs = [a["descr"] for a in wt.extract_actions_from_td_batch(batch)]
+    assert descrs == ["1A23", "2B34"]
+
+
+@pytest.mark.parametrize("bad", [None, {}, "x", [None, 1, "x"]])
+def test_extract_tolerates_junk(bad):
+    assert wt.extract_actions_from_td_batch(bad) == []
