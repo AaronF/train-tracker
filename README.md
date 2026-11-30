@@ -104,5 +104,6 @@ Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:l
 
 ## Troubleshooting
 
-- Check runtime logs in `connection.log` (local) or `docker logs train-tracker` (Docker).
+- Logs go to stdout (`docker logs train-tracker` under Docker). Set `LOG_FILE=path` to write a file instead.
+- Every 10 minutes the backend logs a `status` line (`STATUS_INTERVAL_SECONDS` to change). It is a WARNING when no TD frames arrived or MQTT is down: that is the first thing to check when no trains show.
 - If STOMP cannot connect to `publicdatafeeds.networkrail.co.uk:61618`, live train data will not flow even if MQTT and the web UI are running.

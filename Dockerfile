@@ -11,11 +11,8 @@ RUN npm run build
 FROM python:3.12-slim
 
 # Unbuffered stdout, or `docker logs` shows nothing until the buffer fills.
-# LOG_FILE empty = log to stdout (rotated by Docker) instead of an ever-growing
-# connection.log inside the container.
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    LOG_FILE=
+    PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
 

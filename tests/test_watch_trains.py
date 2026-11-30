@@ -30,10 +30,12 @@ def test_no_signal_in_two_segments(segments):
     assert [s for s, n in counts.items() if n > 1] == []
 
 
-def test_every_line_has_a_container_in_the_ui():
-    html = (ROOT / "web" / "index.html").read_text()
-    ids = set(re.findall(r'id="(line_\d+)"', html))
-    assert set(segment_maker.load_lines()) == ids
+def test_every_line_is_drawn_by_the_ui():
+    # The UI names each line either as a container id in index.html or in the
+    # JS that builds the diagram; a line it never mentions would go undrawn.
+    ui = (ROOT / "web" / "index.html").read_text() + (ROOT / "web" / "assets" / "src" / "js" / "main.js").read_text()
+    missing = [line for line in segment_maker.load_lines() if not re.search(rf"['\"]{line}['\"]", ui)]
+    assert missing == []
 
 
 def test_line_payloads_cover_every_segment(segments):
@@ -95,3 +97,30 @@ def test_extract_keeps_only_our_areas_and_c_class():
 @pytest.mark.parametrize("bad", [None, {}, "x", [None, 1, "x"]])
 def test_extract_tolerates_junk(bad):
     assert wt.extract_actions_from_td_batch(bad) == []
+
+
+# --- status line ----------------------------------------------------------
+
+class _Conn:
+    def __init__(self, up):
+        self.up = up
+
+    def is_connected(self):
+        return self.up
+
+
+def test_status_line_counts_and_resets(caplog, segments):
+    listener = wt.Listener(_Conn(True), "/topic/x", segments)
+    listener.frames, listener.moves = 12, 3
+    with caplog.at_level("INFO"):
+        wt.log_status(_Conn(True), _Conn(True), listener)
+    assert "td_frames=12 our_moves=3" in caplog.text
+    assert caplog.records[-1].levelname == "INFO"
+    assert (listener.frames, listener.moves) == (0, 0)
+
+
+def test_status_line_warns_when_feed_silent(caplog, segments):
+    listener = wt.Listener(_Conn(True), "/topic/x", segments)
+    with caplog.at_level("INFO"):
+        wt.log_status(_Conn(True), _Conn(True), listener)
+    assert caplog.records[-1].levelname == "WARNING"

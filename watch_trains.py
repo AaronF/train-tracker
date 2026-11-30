@@ -42,19 +42,19 @@ PUBLISH_INTERVAL_SECONDS = 5
 # Docker (no TTY), where it buried real log lines. PRINT_SEGMENTS=1/0 overrides.
 _print_env = os.getenv("PRINT_SEGMENTS")
 PRINT_SEGMENTS = sys.stdout.isatty() if _print_env is None else _print_env.lower() in ("1", "true", "yes")
+
+# One summary line this often, so a silent stall (no TD data, MQTT down) shows
+# up in the logs instead of only as an empty map.
+STATUS_INTERVAL_SECONDS = int(os.getenv("STATUS_INTERVAL_SECONDS", "600"))
 # =====================
 
-# LOG_FILE unset -> connection.log (local runs). LOG_FILE="" -> stdout (Docker).
-LOG_FILE = os.getenv("LOG_FILE", "connection.log")
-LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
+# Logs go to stdout (Docker rotates them). LOG_FILE=path appends to a file
+# instead. Messages are capped at 500 chars: stomp.py's own warnings can quote
+# whole multi-KB TD frames. %(name)s tells our lines ("root") from stomp.py's.
+LOG_FILE = os.getenv("LOG_FILE")
+LOG_FORMAT = "[%(asctime)s] %(levelname)s %(name)s: %(message).500s"
 if LOG_FILE:
-    logging.basicConfig(
-        filename=LOG_FILE,
-        encoding="utf-8",
-        filemode="a",
-        level=logging.INFO,
-        format=LOG_FORMAT,
-    )
+    logging.basicConfig(filename=LOG_FILE, encoding="utf-8", level=logging.INFO, format=LOG_FORMAT)
 else:
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format=LOG_FORMAT)
 
@@ -178,19 +178,24 @@ class Listener(stomp.ConnectionListener):
         self.conn = conn
         self.destination = destination
         self.segments = segments
+        # Counted here (STOMP thread), read and reset by the status line.
+        self.frames = 0
+        self.moves = 0
 
     def on_connected(self, frame: Any) -> None:
-        logging.info("stomp_connected destination=%s", self.destination)
         self.conn.subscribe(destination=self.destination, id="td", ack="auto")
+        logging.info("stomp_subscribed destination=%s", self.destination)
 
     def on_message(self, frame: Any) -> None:
+        self.frames += 1
         try:
             data = json.loads(frame.body)
         except json.JSONDecodeError:
-            logging.warning("stomp_bad_json")
+            logging.warning("stomp_bad_json length=%s", len(frame.body or ""))
             return
 
         for action in extract_actions_from_td_batch(data):
+            self.moves += 1
             to_segment(action, self.segments)
 
     def on_error(self, frame: Any) -> None:
@@ -267,17 +272,38 @@ def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
         client.publish(topic, json.dumps(payload), qos=0, retain=True)
 
 
+def log_status(stomp_conn: stomp.Connection, mqtt_client: mqtt.Client, listener: Listener) -> None:
+    frames, moves = listener.frames, listener.moves
+    listener.frames = listener.moves = 0
+    trains = sum(len(seg["trains"]) for seg in SEGMENTS.values())
+    # frames=0 while connected means Network Rail has stopped sending.
+    level = logging.WARNING if frames == 0 or not mqtt_client.is_connected() else logging.INFO
+    logging.log(
+        level,
+        "status stomp=%s mqtt=%s td_frames=%s our_moves=%s trains_on_map=%s window=%ss",
+        "up" if stomp_conn.is_connected() else "down",
+        "up" if mqtt_client.is_connected() else "down",
+        frames, moves, trains, STATUS_INTERVAL_SECONDS,
+    )
+
+
 # Main loop
 def main() -> None:
     mqtt_client = make_mqtt_client()
 
     stomp_conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
-    stomp_conn.set_listener("", Listener(stomp_conn, DESTINATION, SEGMENTS))
+    listener = Listener(stomp_conn, DESTINATION, SEGMENTS)
+    stomp_conn.set_listener("", listener)
     stomp_retry = new_retry_state()
+    next_status_at = time.time() + STATUS_INTERVAL_SECONDS
 
     try:
         while True:
             ensure_stomp_connection(stomp_conn, stomp_retry)
+
+            if time.time() >= next_status_at:
+                log_status(stomp_conn, mqtt_client, listener)
+                next_status_at = time.time() + STATUS_INTERVAL_SECONDS
 
             if PRINT_SEGMENTS:
                 print("\n//// TRAINS ////", datetime.datetime.now().strftime("%H:%M:%S"))
