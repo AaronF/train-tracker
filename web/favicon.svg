@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+	<!-- A train marker on its rail, as drawn on the track diagram. -->
+	<rect width="32" height="32" rx="6" fill="#171c1e"/>
+	<rect x="3" y="14" width="26" height="4" fill="#7b868a"/>
+	<path d="M6 8h15l6 8-6 8H6z" fill="#c0364a"/>
+</svg>
