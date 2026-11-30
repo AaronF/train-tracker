@@ -13,6 +13,8 @@ This project has 2 runtime parts:
 - Serves the UI from `web/` on port `1857`
 - `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines
 
+`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, booked time past Desborough and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
+
 ## Setup
 
 1. `cd ~/your-project-folder`

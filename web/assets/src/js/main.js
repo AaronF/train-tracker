@@ -256,16 +256,37 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 	// --- Passing Desborough + train list ---
 	const occupied = new Map(); // SEGxx -> headcode
+	let trainInfo = {}; // headcode -> { from, to, operator, due, expected, late }
 	const homeSection = document.getElementById('desborough');
 	const boardRows = document.getElementById('board_rows');
 	const boardClock = document.getElementById('board_clock');
+
+	// Where the train is from and going, when the backend knows (trains/info).
+	const service = (train) => (train.info?.to ? `${train.info.from} to ${train.info.to}` : '');
+
+	// "3 late", "2 early", "On time", or '' when no report has come in.
+	const running = (train) => {
+		const late = train.info?.late;
+		if (typeof late !== 'number') return '';
+		return late > 0 ? `${late} late` : late < 0 ? `${-late} early` : 'On time';
+	};
+
+	// The right-hand column for a train still on its way: its time past
+	// Desborough when known, as a departure board would give it, otherwise
+	// how many segments away it is.
+	const boardWhen = (train) => {
+		const { due, expected, late } = train.info || {};
+		if (expected && late > 0) return `Exp ${expected}`;
+		if (due) return `Due ${expected || due}`;
+		return train.toHome === 1 ? '1 segment' : `${train.toHome} segments`;
+	};
 
 	const boardRow = (position, train, status, statusClass = '') => {
 		const row = el('li', CLS.boardRow);
 		row.append(
 			el('span', '', position),
 			el('span', '', train.headcode),
-			el('span', CLS.boardDesc, `${train.type}, ${train.line}`),
+			el('span', CLS.boardDesc, service(train) || `${train.type}, ${train.line}`),
 			el('span', `${CLS.boardStatus} ${statusClass}`, status),
 		);
 		return row;
@@ -287,7 +308,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 	const renderTrains = () => {
 		const present = order
 			.filter((id) => occupied.has(id))
-			.map((id) => ({ headcode: occupied.get(id), ...trainClass(occupied.get(id)), ...segments[id] }));
+			.map((id) => {
+				const headcode = occupied.get(id);
+				return { headcode, info: trainInfo[headcode], ...trainClass(headcode), ...segments[id] };
+			});
 
 		// Board: trains passing now, then the closest ones still on their way,
 		// from either direction. Closeness is counted in segments, which are not
@@ -304,7 +328,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 				: [boardEmptyRow('Now', 'No train passing')]),
 			...(approaching.length
 				? approaching.map((train, n) =>
-						boardRow(ORDINALS[n], train, train.toHome === 1 ? '1 segment' : `${train.toHome} segments`),
+						boardRow(ORDINALS[n], train, boardWhen(train)),
 					)
 				: [boardEmptyRow(ORDINALS[0], 'No train approaching')]),
 		);
@@ -319,8 +343,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 			row.append(
 				code,
 				el('td', CLS.cell, train.type),
+				el('td', CLS.cell, service(train)),
 				el('td', CLS.cell, train.location),
 				el('td', CLS.cell, train.line),
+				el('td', CLS.cell, running(train)),
 			);
 			return row;
 		});
@@ -383,6 +409,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 		everConnected = true;
 		// Backend publishes one retained topic per line: trains/segments/line_1 .. line_4
 		client.subscribe('trains/segments/+', { qos: 0 });
+		// Retained, keyed by headcode: origin, destination, booked time and lateness.
+		client.subscribe('trains/info', { qos: 0 });
 		renderStatus();
 	});
 
@@ -393,7 +421,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 	client.on('error', (err) => console.error('MQTT error', err));
 
-	client.on('message', (_topic, message) => {
+	client.on('message', (topic, message) => {
 		let data;
 		try {
 			data = JSON.parse(message.toString());
@@ -403,6 +431,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 		}
 
 		if (!data || typeof data !== 'object') return;
+
+		if (topic === 'trains/info') {
+			trainInfo = data;
+			if (lastDataAt) renderTrains();
+			return;
+		}
 
 		for (const [id, value] of Object.entries(data)) {
 			const segment = segments[id];

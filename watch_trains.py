@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from typing import Any
 
@@ -13,6 +14,7 @@ import paho.mqtt.client as mqtt
 import stomp
 
 import segment_maker
+import train_info
 
 load_dotenv()
 
@@ -46,6 +48,14 @@ PRINT_SEGMENTS = sys.stdout.isatty() if _print_env is None else _print_env.lower
 # One summary line this often, so a silent stall (no TD data, MQTT down) shows
 # up in the logs instead of only as an empty map.
 STATUS_INTERVAL_SECONDS = int(os.getenv("STATUS_INTERVAL_SECONDS", "600"))
+
+# Origin, destination and lateness for each train (see train_info.py), from
+# the daily schedule files and the Train Movements topic. TRAIN_INFO=0 turns
+# it off. SCHEDULE_FILES picks the files: East Midlands Railway plus freight
+# covers these lines without downloading every operator's timetable.
+TRAIN_INFO = os.getenv("TRAIN_INFO", "1").lower() in ("1", "true", "yes")
+SCHEDULE_FILES = [f.strip() for f in os.getenv("SCHEDULE_FILES", "CIF_EM_TOC_FULL_DAILY,CIF_FREIGHT_FULL_DAILY").split(",") if f.strip()]
+MQTT_INFO_TOPIC = "trains/info"
 # =====================
 
 # Logs go to stdout (Docker rotates them). LOG_FILE=path appends to a file
@@ -180,10 +190,12 @@ def print_segments(segments: dict[str, Any]) -> None:
 
 # STOMP runtime
 class Listener(stomp.ConnectionListener):
-    def __init__(self, conn: stomp.Connection, destination: str, segments: dict[str, Any]):
+    def __init__(self, conn: stomp.Connection, destination: str, segments: dict[str, Any],
+                 info: "train_info.TrainInfo | None" = None):
         self.conn = conn
         self.destination = destination
         self.segments = segments
+        self.info = info
         # Counted here (STOMP thread), read and reset by the status line.
         self.frames = 0
         self.moves = 0
@@ -191,13 +203,23 @@ class Listener(stomp.ConnectionListener):
     def on_connected(self, frame: Any) -> None:
         self.conn.subscribe(destination=self.destination, id="td", ack="auto")
         logging.info("stomp_subscribed destination=%s", self.destination)
+        if self.info is not None:
+            self.conn.subscribe(destination=train_info.MOVEMENT_TOPIC, id="mvt", ack="auto")
+            logging.info("stomp_subscribed destination=%s", train_info.MOVEMENT_TOPIC)
 
     def on_message(self, frame: Any) -> None:
-        self.frames += 1
+        is_movements = (getattr(frame, "headers", None) or {}).get("subscription") == "mvt"
+        if not is_movements:
+            self.frames += 1  # the status line watches the TD feed only
         try:
             data = json.loads(frame.body)
         except json.JSONDecodeError:
             logging.warning("stomp_bad_json length=%s", len(frame.body or ""))
+            return
+
+        if is_movements:
+            if self.info is not None:
+                self.info.on_messages(data)
             return
 
         for action in extract_actions_from_td_batch(data):
@@ -278,6 +300,17 @@ def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
         client.publish(topic, json.dumps(payload), qos=0, retain=True)
 
 
+def build_info_payload(segments: dict[str, Any], info: "train_info.TrainInfo") -> dict[str, Any]:
+    """What we know about each train on the map, keyed by headcode."""
+    payload: dict[str, Any] = {}
+    for seg in segments.values():
+        for headcode in seg["trains"]:
+            described = info.describe(headcode)
+            if described:
+                payload[headcode] = described
+    return payload
+
+
 def log_status(stomp_conn: stomp.Connection, mqtt_client: mqtt.Client, listener: Listener) -> None:
     frames, moves = listener.frames, listener.moves
     listener.frames = listener.moves = 0
@@ -297,8 +330,18 @@ def log_status(stomp_conn: stomp.Connection, mqtt_client: mqtt.Client, listener:
 def main() -> None:
     mqtt_client = make_mqtt_client()
 
+    info = None
+    if TRAIN_INFO and NETWORK_RAIL_USERNAME and NETWORK_RAIL_PASSWORD:
+        info = train_info.TrainInfo()
+        threading.Thread(
+            target=train_info.keep_schedules_fresh,
+            args=(info, SCHEDULE_FILES, NETWORK_RAIL_USERNAME, NETWORK_RAIL_PASSWORD),
+            name="schedules",
+            daemon=True,
+        ).start()
+
     stomp_conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
-    listener = Listener(stomp_conn, DESTINATION, SEGMENTS)
+    listener = Listener(stomp_conn, DESTINATION, SEGMENTS, info)
     stomp_conn.set_listener("", listener)
     stomp_retry = new_retry_state()
     next_status_at = time.time() + STATUS_INTERVAL_SECONDS
@@ -318,6 +361,8 @@ def main() -> None:
             if mqtt_client.is_connected():
                 try:
                     publish_snapshot(mqtt_client, SEGMENTS)
+                    if info is not None:
+                        mqtt_client.publish(MQTT_INFO_TOPIC, json.dumps(build_info_payload(SEGMENTS, info)), qos=0, retain=True)
                 except Exception as exc:
                     logging.error("mqtt_publish_failed error=%s", exc)
             else:
