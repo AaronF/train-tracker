@@ -153,3 +153,33 @@ def test_line_3_berth_6065_is_on_the_map(segments):
     wt.to_segment({"descr": "1Y39", "from": "6063", "to": "6064"}, segments)
     wt.to_segment({"descr": "1Y39", "from": "6064", "to": "6065"}, segments)
     assert trains_at(segments, "6065") == ["1Y39"]
+
+
+# --- off-map diagnostics --------------------------------------------------
+
+def test_mid_route_gap_is_logged_with_berths_and_duration(caplog, segments, monkeypatch):
+    wt.OFF_MAP.clear()
+    monkeypatch.setattr(wt, "OFF_MAP_LOG_MIN_GAP_SECONDS", 0)
+    with caplog.at_level("INFO"):
+        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0081", "to": "0191"}, segments)
+        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0191", "to": "0193"}, segments)
+        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0193", "to": "0195"}, segments)
+    assert "train_gap train=1D61 left=SEG09" in caplog.text and "via=KG:0193" in caplog.text
+    assert "1D61" not in wt.OFF_MAP
+
+
+def test_leaving_at_the_end_of_a_line_is_not_a_gap(caplog, segments):
+    wt.OFF_MAP.clear()
+    with caplog.at_level("INFO"):
+        wt.to_segment({"descr": "1D61", "area_id": "WG", "from": "0216", "to": "0221"}, segments)
+        wt.to_segment({"descr": "1D61", "area_id": "WG", "from": "0221", "to": "0225"}, segments)
+    assert "train_gap" not in caplog.text and wt.OFF_MAP == {}
+
+
+def test_gap_too_short_to_see_is_not_logged(caplog, segments):
+    wt.OFF_MAP.clear()
+    with caplog.at_level("INFO"):
+        wt.to_segment({"descr": "6X13", "area_id": "KG", "from": "6082", "to": "6079"}, segments)
+        wt.to_segment({"descr": "6X13", "area_id": "KG", "from": "6079", "to": "X057"}, segments)
+        wt.to_segment({"descr": "6X13", "area_id": "KG", "from": "X057", "to": "0057"}, segments)
+    assert "train_gap" not in caplog.text

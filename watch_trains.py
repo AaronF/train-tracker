@@ -92,6 +92,42 @@ def reset_retry(retry_state: dict[str, Any]) -> None:
     retry_state["delay"] = RETRY_BACKOFF_START
 
 
+# Trains that stepped off the map partway along a line, so we can log the
+# berths they used and how long they were missing. A mid-route gap means a
+# berth is missing from web/segments.json.
+OFF_MAP: dict[str, dict[str, Any]] = {}
+OFF_MAP_FORGET_SECONDS = 3600
+# Shorter gaps fall between two publishes, so nobody sees them (X057 at
+# Kettering North Jn is a 0-second hop for ~50 trains a day).
+OFF_MAP_LOG_MIN_GAP_SECONDS = PUBLISH_INTERVAL_SECONDS
+
+
+def _is_line_end(segments: dict[str, Any], seg_id: str) -> bool:
+    line = segments[seg_id]["name"]
+    ids = [sid for sid, seg in segments.items() if seg["name"] == line]
+    return seg_id in (ids[0], ids[-1])
+
+
+def _track_off_map(train: str, action: dict[str, Any], segments: dict[str, Any],
+                   left: "str | None", entered: "str | None") -> None:
+    now = time.time()
+    berth = f"{action.get('area_id', '?')}:{action['to']}"
+    if left and not entered:
+        if _is_line_end(segments, left):
+            return  # normal exit at the end of a line
+        for stale in [t for t, o in OFF_MAP.items() if now - o["since"] > OFF_MAP_FORGET_SECONDS]:
+            del OFF_MAP[stale]
+        OFF_MAP[train] = {"since": now, "left": left, "berths": [berth]}
+    elif not left and not entered and train in OFF_MAP:
+        OFF_MAP[train]["berths"] = (OFF_MAP[train]["berths"] + [berth])[-10:]
+    elif entered and train in OFF_MAP:
+        gone = OFF_MAP.pop(train)
+        gap = now - gone["since"]
+        if gap >= OFF_MAP_LOG_MIN_GAP_SECONDS:
+            logging.warning("train_gap train=%s left=%s entered=%s gap=%ss via=%s",
+                            train, gone["left"], entered, round(gap), ",".join(gone["berths"]))
+
+
 # Segment state
 def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
     train = action.get("descr")
@@ -112,8 +148,15 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
         if current_segment:
             current_segment[1]["trains"].remove(train)
         if target_segment:
+            replaced = [t for t in target_segment[1]["trains"] if t != train]
+            if replaced:
+                logging.info("train_replaced seg=%s old=%s new=%s berth=%s:%s",
+                             target_segment[0], ",".join(replaced), train, action.get("area_id", "?"), signal)
             target_segment[1]["trains"].clear()
             target_segment[1]["trains"].append(train)
+        _track_off_map(train, action, segments,
+                       current_segment[0] if current_segment else None,
+                       target_segment[0] if target_segment else None)
         return
 
     # Cancel (from only): remove the train only if it's still in the segment

@@ -108,4 +108,5 @@ Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:l
 
 - Logs go to stdout (`docker logs train-tracker` under Docker). Set `LOG_FILE=path` to write a file instead.
 - Every 10 minutes the backend logs a `status` line (`STATUS_INTERVAL_SECONDS` to change). It is a WARNING when no TD frames arrived or MQTT is down: that is the first thing to check when no trains show.
+- A train that vanishes partway along a line and comes back logs a `train_gap` WARNING with the berths it used while off the map (`via=KG:0193,...`). Add those berths to `web/segments.json`. `train_replaced` lines show a train taking over a segment from another headcode, which is normal at Corby when trains turn round.
 - If STOMP cannot connect to `publicdatafeeds.networkrail.co.uk:61618`, live train data will not flow even if MQTT and the web UI are running.
