@@ -162,9 +162,9 @@ def test_mid_route_gap_is_logged_with_berths_and_duration(caplog, segments, monk
     monkeypatch.setattr(wt, "OFF_MAP_LOG_MIN_GAP_SECONDS", 0)
     with caplog.at_level("INFO"):
         wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0081", "to": "0191"}, segments)
-        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0191", "to": "0193"}, segments)
-        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0193", "to": "0195"}, segments)
-    assert "train_gap train=1D61 left=SEG09" in caplog.text and "via=KG:0193" in caplog.text
+        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "0191", "to": "9999"}, segments)
+        wt.to_segment({"descr": "1D61", "area_id": "KG", "from": "9999", "to": "0195"}, segments)
+    assert "train_gap train=1D61 left=SEG09" in caplog.text and "via=KG:9999" in caplog.text
     assert "1D61" not in wt.OFF_MAP
 
 
@@ -183,3 +183,12 @@ def test_gap_too_short_to_see_is_not_logged(caplog, segments):
         wt.to_segment({"descr": "6X13", "area_id": "KG", "from": "6079", "to": "X057"}, segments)
         wt.to_segment({"descr": "6X13", "area_id": "KG", "from": "X057", "to": "0057"}, segments)
     assert "train_gap" not in caplog.text
+
+
+def test_1d61_through_berth_0193_stays_on_line_1(segments):
+    # 1D61 vanished just before Desborough on 2026-11-30; 0193 is the likely
+    # berth between 0191 and 0195 that wasn't mapped.
+    wt.to_segment({"descr": "1D61", "from": "0081", "to": "0191"}, segments)
+    wt.to_segment({"descr": "1D61", "from": "0191", "to": "0193"}, segments)
+    assert trains_at(segments, "0193") == ["1D61"]
+    assert segments[seg_with(segments, "0193")]["name"] == "line_1"
