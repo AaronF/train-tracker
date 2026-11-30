@@ -10,7 +10,7 @@ This project has 2 runtime parts:
 - Publishes segment updates to MQTT
 
 2. `app.py` (web server)
-- Serves the UI from `web/` on port `4472`
+- Serves the UI from `web/` on port `1857`
 - `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines
 
 ## Setup
@@ -39,7 +39,7 @@ Copy `.env.sample` to `.env` and set:
 
 - Optional: `MQTT_WS_PORT` (defaults to `1884`), `MQTT_WS_SECURE` (`true` for `wss`)
 - Optional overrides if the browser needs different details: `MQTT_WS_HOST`, `MQTT_WS_USERNAME`, `MQTT_WS_PASSWORD`
-- Optional: `WEB_PORT` (defaults to `4472`, LNER 4472 Flying Scotsman)
+- Optional: `WEB_PORT` (defaults to `1857`: Desborough station and the line through Kettering and Wellingborough opened 8 May 1857)
 
 Build the front-end assets once (and after editing `web/assets/src`):
 
@@ -73,7 +73,7 @@ python3 app.py
 
 Open:
 
-- `http://localhost:4472`
+- `http://localhost:1857`
 
 ## Tests
 
@@ -96,7 +96,7 @@ Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:l
 | Container | Command | Port |
 |---|---|---|
 | `train-tracker` | default (`python watch_trains.py`) | none |
-| `train-tracker-web` | `python app.py` (Unraid "Post Arguments") | 4472 |
+| `train-tracker-web` | `python app.py` (Unraid "Post Arguments") | 1857 |
 
 - Mount your `.env` read-only at `/app/.env` in both (or pass the variables as plain env vars).
 - Logs go to stdout: `docker logs train-tracker`.

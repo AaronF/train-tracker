@@ -39,4 +39,4 @@ def static_proxy(path):
 
 if __name__ == "__main__":
 	# Bind to all interfaces for LAN access
-	app.run(host="0.0.0.0", port=int(os.getenv("WEB_PORT", "4472")))
+	app.run(host="0.0.0.0", port=int(os.getenv("WEB_PORT", "1857")))
