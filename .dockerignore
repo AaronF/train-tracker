@@ -1,0 +1,16 @@
+# COPY . . honours this file, NOT .gitignore. Without it a local `docker build`
+# bakes .env (Network Rail + MQTT credentials) into an image layer.
+.env
+.env.*
+
+venv/
+__pycache__/
+*.pyc
+*.log
+.git/
+.github/
+.DS_Store
+*.md
+td_test_data*
+nearby_trains.json
+web/assets/node_modules/

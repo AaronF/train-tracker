@@ -1,9 +1,19 @@
-FROM python:3.12-alpine
+FROM python:3.12-slim
 
-RUN apk add --no-cache git
-
-RUN git config --global --add safe.directory /app
+# Unbuffered stdout, or `docker logs` shows nothing until the buffer fills.
+# LOG_FILE empty = log to stdout (rotated by Docker) instead of an ever-growing
+# connection.log inside the container.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    LOG_FILE=
 
 WORKDIR /app
 
-CMD sh -c 'if [ "$USE_GIT" = "true" ] && [ -d ".git" ]; then git pull; elif [ "$USE_GIT" = "true" ]; then git clone $REPO_URL .; fi && pip install -r requirements.txt -q && python watch_trains.py'
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Credentials come from a .env mounted at /app/.env (read by python-dotenv,
+# which handles quoted values) or from plain environment variables.
+CMD ["python", "watch_trains.py"]

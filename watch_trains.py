@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import sys
 import time
 from typing import Any
 
@@ -38,13 +39,19 @@ RETRY_BACKOFF_MAX = 60
 PUBLISH_INTERVAL_SECONDS = 5
 # =====================
 
-logging.basicConfig(
-    filename="connection.log",
-    encoding="utf-8",
-    filemode="a",
-    level=logging.INFO,
-    format="[%(asctime)s] %(levelname)s: %(message)s",
-)
+# LOG_FILE unset -> connection.log (local runs). LOG_FILE="" -> stdout (Docker).
+LOG_FILE = os.getenv("LOG_FILE", "connection.log")
+LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
+if LOG_FILE:
+    logging.basicConfig(
+        filename=LOG_FILE,
+        encoding="utf-8",
+        filemode="a",
+        level=logging.INFO,
+        format=LOG_FORMAT,
+    )
+else:
+    logging.basicConfig(stream=sys.stdout, level=logging.INFO, format=LOG_FORMAT)
 
 SEGMENTS = segment_maker.make_segments()
 TD_MESSAGE_TYPES = ("CA_MSG", "CB_MSG", "CC_MSG", "CT_MSG")

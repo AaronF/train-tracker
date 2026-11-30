@@ -72,7 +72,15 @@ Open:
   `trains/segments/line_1`, `trains/segments/line_2`, `trains/segments/line_3`, `trains/segments/line_4`.
 - If topics are not aligned, the UI will load but not update.
 
+## Docker (Unraid)
+
+Every push to `main` builds `ghcr.io/aaronf/train-tracker:latest` via `.github/workflows/build.yml`. The image runs `watch_trains.py` only.
+
+- Mount your `.env` read-only at `/app/.env` (or pass the variables as plain env vars).
+- Logs go to stdout: `docker logs watch-trains`.
+- To update: Unraid Docker tab → "Check for Updates" → apply.
+
 ## Troubleshooting
 
-- Check runtime logs in `connection.log`.
+- Check runtime logs in `connection.log` (local) or `docker logs watch-trains` (Docker).
 - If STOMP cannot connect to `publicdatafeeds.networkrail.co.uk:61618`, live train data will not flow even if MQTT and the web UI are running.
