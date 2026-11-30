@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The board as a picture (see BoardImage): notifications can't use a custom font. -->
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+	android:id="@+id/board"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:adjustViewBounds="true"
+	android:scaleType="fitStart" />

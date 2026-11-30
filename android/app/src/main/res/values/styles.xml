@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+		<item name="android:windowBackground">@color/page</item>
+		<item name="android:colorAccent">@color/led_amber</item>
+		<item name="android:statusBarColor">@color/page</item>
+		<item name="android:navigationBarColor">@color/page</item>
+	</style>
+
+	<style name="BoardText">
+		<item name="android:fontFamily">monospace</item>
+		<item name="android:textStyle">bold</item>
+		<item name="android:textColor">@color/led_amber</item>
+		<item name="android:textSize">15sp</item>
+	</style>
+</resources>

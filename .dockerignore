@@ -20,3 +20,7 @@ web/assets/node_modules/
 web/assets/dist/
 web/assets/config.js
 tests/
+
+# The Android app is built on its own. Its build folder holds the MQTT
+# credentials (BuildConfig) and the APK.
+android/

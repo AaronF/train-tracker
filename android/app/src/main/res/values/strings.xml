@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">Desborough board</string>
+	<string name="widget_name">Desborough board</string>
+	<string name="heading">Desborough</string>
+	<string name="enabled">Show the board when I\'m home</string>
+	<string name="enabled_help">The board runs while this phone is on your home Wi-Fi and can reach the tracker. It stops when you leave and starts again when you come back.</string>
+	<string name="battery_help">Android will only let the board start by itself if battery optimisation is turned off for this app. Until then you get a reminder to tap when you arrive home.</string>
+	<string name="battery_button">Allow starting in the background</string>
+</resources>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:fitsSystemWindows="true">
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="vertical"
+		android:padding="20dp">
+
+		<TextView
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@string/heading"
+			android:textColor="@color/ink"
+			android:textSize="24sp"
+			android:textStyle="bold" />
+
+		<TextView
+			android:id="@+id/status"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="4dp"
+			android:textColor="@color/muted"
+			android:textSize="15sp" />
+
+		<LinearLayout
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="16dp"
+			android:background="@drawable/board_background"
+			android:orientation="vertical"
+			android:paddingBottom="14dp">
+
+			<ImageView
+				android:id="@+id/board"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:adjustViewBounds="true" />
+
+			<TextClock
+				android:id="@+id/clock"
+				style="@style/BoardText"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="6dp"
+				android:format12Hour="HH:mm:ss"
+				android:format24Hour="HH:mm:ss"
+				android:gravity="center"
+				android:textSize="26sp" />
+		</LinearLayout>
+
+		<Switch
+			android:id="@+id/enabled"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="24dp"
+			android:minHeight="48dp"
+			android:text="@string/enabled"
+			android:textColor="@color/ink"
+			android:textSize="16sp" />
+
+		<TextView
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@string/enabled_help"
+			android:textColor="@color/muted"
+			android:textSize="14sp" />
+
+		<LinearLayout
+			android:id="@+id/battery"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="24dp"
+			android:orientation="vertical">
+
+			<TextView
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/battery_help"
+				android:textColor="@color/muted"
+				android:textSize="14sp" />
+
+			<Button
+				android:id="@+id/battery_button"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="8dp"
+				android:text="@string/battery_button" />
+		</LinearLayout>
+	</LinearLayout>
+</ScrollView>
