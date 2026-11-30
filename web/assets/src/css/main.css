@@ -133,7 +133,21 @@
 	}
 
 	.places .stretch {
-		@variant wide { height: 1.25rem; }
+		@variant wide { height: 1.5rem; }
+	}
+
+	/* A station name as a plain station nameplate in Gill Sans capitals. It
+	   takes the ink colour, not a hue: colour on the diagram means a train. */
+	.totem {
+		padding: 0 0.5rem;
+		background: var(--ink);
+		color: var(--panel);
+		font-family: "Gill Sans", "Gill Sans MT", "Gill Sans Nova", var(--font-sans);
+		font-size: 0.75rem;
+		font-weight: 600;
+		line-height: 1.25rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
 	}
 
 	/* The arrow at the end a train enters from. */

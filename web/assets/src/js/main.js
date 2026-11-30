@@ -7,6 +7,10 @@
 // comes first: trains keep left, so it sits on top when the diagram runs left
 // to right, and on the left when it runs north-up.
 //
+// Lines carry their railway names: "Down" runs away from London, "Up" towards
+// it. Lines 1 and 2 are the fast pair; 3 and 4 are the slow pair, which
+// carries on to Corby.
+//
 // `places` names the segment that holds a given signal berth, so the names
 // follow the berths if segments.json is regrouped. Stations are placed from
 // the OpenTrainTimes signalling map and from where trains dwell. Desborough
@@ -18,13 +22,13 @@ const ROUTES = [
 			{
 				line: 'line_1',
 				towards: 'far',
-				heading: 'Northbound',
+				name: 'Down Fast',
 				places: { Wellingborough: '0027', Kettering: '0053', Desborough: '0195', 'Market Harborough': '0209' },
 			},
 			{
 				line: 'line_2',
 				towards: 'near',
-				heading: 'Southbound',
+				name: 'Up Fast',
 				places: { Wellingborough: '0028', Kettering: '0054', Desborough: '0194', 'Market Harborough': '0214' },
 			},
 		],
@@ -34,13 +38,13 @@ const ROUTES = [
 			{
 				line: 'line_3',
 				towards: 'far',
-				heading: 'Northbound',
+				name: 'Down Slow',
 				places: { Wellingborough: '6063', Kettering: '0057', Corby: '3975' },
 			},
 			{
 				line: 'line_4',
 				towards: 'near',
-				heading: 'Southbound',
+				name: 'Up Slow',
 				places: { Wellingborough: '6066', Kettering: '0059', Corby: '3962' },
 			},
 		],
@@ -83,9 +87,16 @@ const trainClass = (headcode) =>
 const CLS = {
 	route: 'flex justify-center gap-3 wide:flex-col wide:justify-normal',
 	places: 'places flex flex-[0_1_9rem] flex-col-reverse gap-(--seg-gap) wide:flex-none wide:flex-row',
-	placeName:
-		'absolute top-1/2 right-0 -translate-y-1/2 text-[0.9375rem] leading-5 font-bold whitespace-nowrap ' +
-		'wide:top-0 wide:right-auto wide:left-1/2 wide:-translate-x-1/2 wide:translate-y-0',
+	// Where a place name sits on the strip: beside its segment north-up, centred
+	// over it left-to-right. Stations get a totem sign; other places plain text.
+	placeAt: 'absolute top-1/2 right-0 -translate-y-1/2 whitespace-nowrap wide:right-auto wide:left-1/2 wide:-translate-x-1/2',
+	placePlain: 'text-[0.9375rem] leading-5 font-bold',
+	// The line's name at the southern end of its track, and the matching gap
+	// on the place-name strip.
+	trackName:
+		'h-6 flex-none text-center text-xs leading-6 whitespace-nowrap text-muted ' +
+		'wide:h-auto wide:w-18 wide:text-left wide:leading-none',
+	trackNameGap: 'h-6 flex-none wide:h-auto wide:w-18',
 	tracks: 'flex gap-3 wide:flex-col wide:gap-2.5',
 	track: 'flex w-18 flex-none flex-col-reverse items-stretch gap-(--seg-gap) wide:w-auto wide:flex-row wide:items-center',
 	// Both ends of a track get a cap so the pair stays the same length; the
@@ -153,7 +164,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	}
 
 	// --- Diagram ---
-	const segments = {}; // SEGxx -> { node, label, heading, towards, location }
+	const segments = {}; // SEGxx -> { node, label, line, location, toHome }
 	const order = []; // SEGxx ids in the order the train list shows them
 	const diagram = document.getElementById('diagram');
 
@@ -192,11 +203,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 		// Place names run along the top of the pair.
 		const names = el('div', CLS.places);
-		names.append(el('span', CLS.cap));
+		names.append(el('span', CLS.trackNameGap), el('span', CLS.cap));
 		located[0].stretches.forEach((indexes, n) => {
 			const node = stretchNode(shares[n]);
 			const name = located[0].placeAt[indexes[0]];
-			if (name) node.append(el('span', CLS.placeName, name));
+			if (name) {
+				node.append(el('span', `${CLS.placeAt} ${NO_STATION.has(name) ? CLS.placePlain : 'totem'}`, name));
+			}
 			names.append(node);
 		});
 		names.append(el('span', CLS.cap));
@@ -205,6 +218,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 		for (const { track, ids, placeAt, locations, stretches } of located) {
 			const trackNode = el('div', CLS.track);
 			trackNode.dataset.towards = track.towards;
+			trackNode.append(el('span', CLS.trackName, track.name));
 			trackNode.append(el('span', track.towards === 'far' ? `${CLS.cap} entry` : CLS.cap));
 
 			stretches.forEach((indexes, n) => {
@@ -224,7 +238,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 					// the approach, 0 there, negative once past. null if it never does.
 					const homeIndex = placeAt.indexOf(HOME);
 					const toHome = homeIndex < 0 ? null : track.towards === 'far' ? homeIndex - i : i - homeIndex;
-					segments[id] = { node: segNode, label, heading: track.heading, location: locations[i], toHome };
+					segments[id] = { node: segNode, label, line: track.name, location: locations[i], toHome };
 					order.push(id);
 				}
 
@@ -251,7 +265,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 		row.append(
 			el('span', '', position),
 			el('span', '', train.headcode),
-			el('span', CLS.boardDesc, `${train.type}, ${train.heading.toLowerCase()}`),
+			el('span', CLS.boardDesc, `${train.type}, ${train.line}`),
 			el('span', `${CLS.boardStatus} ${statusClass}`, status),
 		);
 		return row;
@@ -306,7 +320,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 				code,
 				el('td', CLS.cell, train.type),
 				el('td', CLS.cell, train.location),
-				el('td', CLS.cell, train.heading),
+				el('td', CLS.cell, train.line),
 			);
 			return row;
 		});
