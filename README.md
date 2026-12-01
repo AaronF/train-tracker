@@ -97,15 +97,16 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 ## Busy times
 
-`watch_trains.py` records every train past Desborough on the fast lines in a SQLite file, `data/passings.db`: time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination, booked time and lateness when `train_info.py` knows them. It also records each minute the TD feed was sending (the `coverage` table), so the figures count only hours the tracker saw in full and an outage doesn't read as a quiet spell.
+`watch_trains.py` records every train at each named place on the map in a SQLite file, `data/passings.db`: Wellingborough and Kettering (all four lines), Desborough and Market Harborough (fast lines) and Corby (slow lines). Each row has the place, line, time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination and lateness when `train_info.py` knows them, plus the booked time at Desborough. A train crossing between lines at a place counts once. The places and their berths are in `passing_log.py` and must match `places` in `web/assets/src/js/main.js` (a test checks). It also records each minute the TD feed was sending (the `coverage` table), so the figures count only hours the tracker saw in full and an outage doesn't read as a quiet spell.
 
 - Rows are held in memory and saved in one batch every 30 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops, to keep writes to the cache SSD down. A crash or power cut loses at most the unsaved batch.
 - `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
 
-The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day and the busiest hours, for all trains, passenger or freight. The same summary is at `/api/busy?kind=all|passenger|freight`, and in the terminal:
+The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
 
 ```bash
-python3 busy.py                      # trains a day per weekday, and a weekday x hour grid
+python3 busy.py                      # Desborough: trains a day per weekday, and a weekday x hour grid
+python3 busy.py --place Kettering    # any place on the map
 python3 busy.py path/to/passings.db  # a copy from the server
 python3 busy.py --freight            # or --passenger
 ```
@@ -113,7 +114,7 @@ python3 busy.py --freight            # or --passenger
 For anything else, query the tables directly (DB Browser for SQLite, `sqlite3`, pandas):
 
 ```sql
-SELECT weekday, hour, COUNT(*) FROM passings GROUP BY weekday, hour;
+SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hour;
 ```
 
 ## Tests

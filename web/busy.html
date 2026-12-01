@@ -5,6 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<meta name="color-scheme" content="light dark">
 	<title>Busy times · Train tracker</title>
+	<!-- busy.js sets the title and heading to the place chosen. -->
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 
 	<link rel="stylesheet" href="assets/dist/css/main.css">
@@ -13,16 +14,20 @@
 <body class="leading-[1.4]">
 	<main class="mx-auto max-w-304 px-4 pt-5 pb-8 wide:px-6 wide:pt-8 wide:pb-12">
 		<header class="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-b-2 border-ink pb-4">
-			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]">Busy times past Desborough</h1>
+			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]" id="heading">Busy times</h1>
 			<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="/">Live map</a>
 		</header>
 
-		<!-- Filters sit in one row above the charts and drive both. -->
+		<!-- Filters sit in one row above the charts and drive all of them. The
+		     place buttons are added by busy.js from the places the API lists. -->
 		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule py-4">
-			<div class="inline-flex rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="Trains to count" id="kind_filter">
-				<button type="button" class="filter-button" data-kind-group="all" aria-pressed="true">All trains</button>
-				<button type="button" class="filter-button" data-kind-group="passenger" aria-pressed="false">Passenger</button>
-				<button type="button" class="filter-button" data-kind-group="freight" aria-pressed="false">Freight</button>
+			<div class="flex flex-wrap gap-x-4 gap-y-3">
+				<div class="inline-flex flex-wrap rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="Place" id="place_filter"></div>
+				<div class="inline-flex rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="Trains to count" id="kind_filter">
+					<button type="button" class="filter-button" data-kind-group="all" aria-pressed="true">All trains</button>
+					<button type="button" class="filter-button" data-kind-group="passenger" aria-pressed="false">Passenger</button>
+					<button type="button" class="filter-button" data-kind-group="freight" aria-pressed="false">Freight</button>
+				</div>
 			</div>
 			<p class="text-[0.9375rem] text-muted tabular-nums" id="coverage" role="status">Loading</p>
 		</div>

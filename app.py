@@ -45,9 +45,10 @@ def busy_page():
 @app.route("/api/busy")
 def busy_summary():
 	group = request.args.get("kind", "all")
-	if group not in busy.GROUPS:
+	place = request.args.get("place", busy.HOME)
+	if group not in busy.GROUPS or place not in busy.PLACE_ORDER:
 		abort(400)
-	response = jsonify(busy.load(DATA_DIR / "passings.db", group))
+	response = jsonify(busy.load(DATA_DIR / "passings.db", group, place))
 	response.headers["Cache-Control"] = "no-store"
 	return response
 

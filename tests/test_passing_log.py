@@ -1,5 +1,7 @@
 import datetime as dt
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -35,8 +37,27 @@ def at(*args):
     return dt.datetime(*args, tzinfo=LONDON).timestamp()
 
 
-def test_desborough_is_found_on_both_fast_lines(log):
-    assert sorted(log.homes.values()) == ["down", "up"]
+def seg_at(log, place, direction="down", line=None):
+    return next(s for s, (p, l, d) in log.watched.items() if p == place and d == direction and (line is None or l == line))
+
+
+def desborough(log, direction="down"):
+    return seg_at(log, "Desborough", direction)
+
+
+def test_places_match_the_map():
+    # The UI's ROUTES name the berth each line passes each place in.
+    js = (Path(__file__).resolve().parent.parent / "web" / "assets" / "src" / "js" / "main.js").read_text()
+    ui = {}
+    for line, places in re.findall(r"line: '(line_\d)'.*?places: \{([^}]*)\}", js, re.S):
+        ui[line] = dict(re.findall(r"'?([A-Za-z][A-Za-z ]*?)'?: '(\w+)'", places))
+    assert ui == passing_log.PLACES
+
+
+def test_every_place_is_found_on_its_lines(log):
+    found = sorted((p, l) for p, l, _ in log.watched.values())
+    assert found == sorted((p, l) for l, places in passing_log.PLACES.items() for p in places)
+    assert sorted(passing_log.PLACE_ORDER) == sorted({p for places in passing_log.PLACES.values() for p in places})
 
 
 def test_passing_is_held_until_flush(segments, log):
@@ -55,15 +76,45 @@ def test_passing_is_held_until_flush(segments, log):
 
 
 def test_unknown_train_saves_blanks(log):
-    log.entered("6L45", next(iter(log.homes)), when=at(2026, 12, 1, 2, 0))
+    log.entered("6L45", desborough(log), when=at(2026, 12, 1, 2, 0))
     log.flush()
     [row] = saved(log)
     assert (row["operator"], row["late"]) == (None, None)
 
 
-def test_other_segments_are_not_logged(segments, log):
-    entered = wt.to_segment({"descr": "6Z76", "to": "0053"}, segments)
-    assert not log.entered("6Z76", entered)
+def test_segment_between_places_is_not_logged(segments, log):
+    entered = wt.to_segment({"descr": "6Z76", "to": "0049"}, segments)  # south of Kettering
+    assert entered and not log.entered("6Z76", entered)
+
+
+def test_other_places_are_logged_without_desborough_booked_time(log):
+    info = {"operator": "East Midlands Railway", "to": "Corby", "due": "08:14", "late": 2}
+    assert log.entered("2C10", seg_at(log, "Kettering", "down", "line_3"), info, at(2026, 12, 1, 8, 5))
+    assert log.entered("2C10", seg_at(log, "Corby", "down"), info, at(2026, 12, 1, 8, 12))
+    log.flush()
+    rows = [(r["place"], r["line"], r["due"], r["late"]) for r in saved(log)]
+    assert rows == [("Kettering", "line_3", None, 2), ("Corby", "line_3", None, 2)]
+
+
+def test_crossing_lines_at_a_place_counts_once(log):
+    assert log.entered("6M50", seg_at(log, "Wellingborough", "down", "line_1"), when=at(2026, 12, 1, 3, 0))
+    assert not log.entered("6M50", seg_at(log, "Wellingborough", "down", "line_3"), when=at(2026, 12, 1, 3, 1))
+
+
+def test_old_file_is_upgraded_to_desborough_rows(tmp_path):
+    db = sqlite3.connect(tmp_path / "passings.db")
+    db.execute("CREATE TABLE passings (ts INTEGER NOT NULL, time TEXT NOT NULL, date TEXT NOT NULL, weekday TEXT NOT NULL, "
+               "hour INTEGER NOT NULL, headcode TEXT NOT NULL, kind TEXT NOT NULL, direction TEXT NOT NULL, operator TEXT, "
+               "origin TEXT, destination TEXT, due TEXT, late INTEGER)")
+    db.execute("INSERT INTO passings VALUES (1, 't', 'd', 'Tue', 21, '1B96', 'express passenger', 'up', NULL, NULL, NULL, NULL, 1)")
+    db.commit()
+    db.close()
+    # Before the backend upgrades it, the reader treats it as Desborough only.
+    assert busy.read_hours(tmp_path / "passings.db", busy.GROUPS["all"], "Kettering") == (set(), {})
+
+    passing_log.connect(tmp_path / "passings.db").close()
+    db = sqlite3.connect(tmp_path / "passings.db")
+    assert db.execute("SELECT place, line FROM passings").fetchall() == [("Desborough", "line_2")]
 
 
 def test_step_within_a_segment_is_not_a_new_entry(segments):
@@ -72,7 +123,7 @@ def test_step_within_a_segment_is_not_a_new_entry(segments):
 
 
 def test_same_train_again_soon_counts_once(log):
-    home = next(s for s, d in log.homes.items() if d == "up")
+    home = desborough(log, "up")
     assert log.entered("6L45", home, when=at(2026, 12, 1, 2, 0))
     assert not log.entered("6L45", home, when=at(2026, 12, 1, 2, 3))
     assert log.entered("6L45", home, when=at(2026, 12, 1, 5, 0))  # a later run with the same headcode
@@ -84,7 +135,7 @@ def test_flush_waits_for_the_interval(tmp_path, segments, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(passing_log.time, "monotonic", lambda: clock[0])
     log = passing_log.PassingLog(tmp_path, segments, flush_seconds=1800)
-    log.entered("1A01", next(iter(log.homes)), when=at(2026, 12, 1, 9, 0))
+    log.entered("1A01", desborough(log), when=at(2026, 12, 1, 9, 0))
 
     clock[0] += 1799
     log.flush_if_due()
@@ -98,7 +149,7 @@ def test_failed_save_keeps_rows_for_next_time(tmp_path, segments):
     blocker = tmp_path / "file"
     blocker.write_text("")
     log = passing_log.PassingLog(blocker / "data", segments)
-    log.entered("1A01", next(iter(log.homes)), when=at(2026, 12, 1, 9, 0))
+    log.entered("1A01", desborough(log), when=at(2026, 12, 1, 9, 0))
     assert log.flush() == 0
 
     blocker.unlink()
@@ -123,7 +174,7 @@ def test_alive_minutes_are_saved_once(log):
 
 
 def test_summary_averages_over_covered_hours(log):
-    home = next(iter(log.homes))
+    home = desborough(log)
     # Two Tuesdays, 08:00-10:00 covered on the 1st, 08:00-09:00 on the 8th.
     cover(log, at(2026, 12, 1, 8, 0), 2)
     cover(log, at(2026, 12, 8, 8, 0), 1)
@@ -156,7 +207,7 @@ def test_summary_uses_uk_hours_in_summer(log):
 
 
 def test_freight_filter(log):
-    home = next(iter(log.homes))
+    home = desborough(log)
     cover(log, at(2026, 12, 1, 8, 0), 1)
     log.entered("1A01", home, when=at(2026, 12, 1, 8, 10))
     log.entered("6L45", home, when=at(2026, 12, 1, 8, 20))
@@ -164,6 +215,17 @@ def test_freight_filter(log):
     assert busy.load(log.path, "freight")["trains"] == 1
     assert busy.load(log.path, "passenger")["trains"] == 1
     assert busy.load(log.path)["trains"] == 2
+
+
+def test_place_filter(log):
+    cover(log, at(2026, 12, 1, 8, 0), 1)
+    log.entered("1A01", desborough(log), when=at(2026, 12, 1, 8, 10))
+    log.entered("1A01", seg_at(log, "Kettering", "down", "line_1"), when=at(2026, 12, 1, 8, 5))
+    log.entered("2C01", seg_at(log, "Kettering", "up", "line_4"), when=at(2026, 12, 1, 8, 20))
+    log.flush()
+    assert busy.load(log.path, place="Kettering")["trains"] == 2
+    assert busy.load(log.path)["trains"] == 1  # Desborough by default
+    assert busy.load(log.path, place="Corby")["trains"] == 0
 
 
 def test_summary_with_no_database_yet(tmp_path):
@@ -178,6 +240,8 @@ def test_api_serves_the_summary(log, monkeypatch):
     client = app.app.test_client()
     assert client.get("/api/busy?kind=freight").get_json()["hours_covered"] == 1
     assert client.get("/api/busy?kind=nonsense").status_code == 400
+    assert client.get("/api/busy?place=Kettering").get_json()["place"] == "Kettering"
+    assert client.get("/api/busy?place=Nowhere").status_code == 400
     assert client.get("/busy").status_code == 200
 
 

@@ -1,6 +1,8 @@
-// Busy times past Desborough: a weekday x hour heatmap, trains a day, and
-// the busiest hours, from /api/busy (see busy.py). Built to grow: each
-// section is drawn by its own function from the one summary.
+// Busy times at each place on the map: a weekday x hour heatmap, trains a
+// day, and the busiest hours, from /api/busy (see busy.py). Built to grow:
+// each section is drawn by its own function from the one summary. The place
+// and kind filters live in the URL (?place=Kettering&kind=freight), so a
+// view can be bookmarked or shared.
 
 const STEPS = 7; // shades in the heatmap ramp: --seq-0 (fewest) ... --seq-6 (most)
 
@@ -26,7 +28,9 @@ document.addEventListener('DOMContentLoaded', () => {
 	const charts = document.getElementById('charts');
 	const heatmap = document.getElementById('heatmap');
 	const tip = document.getElementById('tip');
-	const buttons = [...document.querySelectorAll('[data-kind-group]')];
+	const heading = document.getElementById('heading');
+	const placeFilter = document.getElementById('place_filter');
+	const kindButtons = [...document.querySelectorAll('[data-kind-group]')];
 
 	// --- Tooltip: one element, moved to whichever square is hovered or tapped.
 	let tipFor = null;
@@ -62,6 +66,24 @@ document.addEventListener('DOMContentLoaded', () => {
 		coverage.textContent =
 			`${plural(s.hours_covered, 'hour')} of data, ${shortDate(s.first)} to ${shortDate(s.last)} · ` +
 			`${plural(s.trains, 'train')}`;
+	};
+
+	// One button per place, south to north, from the API's list.
+	const drawPlaces = (s) => {
+		if (placeFilter.childElementCount !== s.places.length) {
+			placeFilter.replaceChildren(
+				...s.places.map((place) => {
+					const button = el('button', 'filter-button', place);
+					button.type = 'button';
+					button.dataset.place = place;
+					button.addEventListener('click', () => load({ ...state, place }));
+					return button;
+				}),
+			);
+		}
+		placeFilter.querySelectorAll('[data-place]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.place === s.place)));
+		heading.textContent = `Busy times at ${s.place}`;
+		document.title = `Busy times at ${s.place} · Train tracker`;
 	};
 
 	const drawHeatmap = (s) => {
@@ -157,12 +179,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	// --- Loading ----------------------------------------------------------
 
-	const load = async (group) => {
-		buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kindGroup === group)));
+	const params = new URLSearchParams(window.location.search);
+	let state = { place: params.get('place') || 'Desborough', kind: params.get('kind') || 'all' };
+
+	const load = async (next) => {
+		state = next;
+		const query = new URLSearchParams({ place: state.place, kind: state.kind });
+		window.history.replaceState(null, '', `?${query}`);
+		kindButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kindGroup === state.kind)));
 		hideTip();
 		let s;
 		try {
-			const response = await fetch(`api/busy?kind=${group}`, { cache: 'no-store' });
+			const response = await fetch(`api/busy?${query}`, { cache: 'no-store' });
+			// A place or kind the API doesn't know (an old or mistyped link): start over.
+			if (response.status === 400 && (state.place !== 'Desborough' || state.kind !== 'all')) {
+				return load({ place: 'Desborough', kind: 'all' });
+			}
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);
 			s = await response.json();
 		} catch (err) {
@@ -170,6 +202,7 @@ document.addEventListener('DOMContentLoaded', () => {
 			coverage.textContent = 'Couldn’t load the figures. Reload to try again.';
 			return;
 		}
+		drawPlaces(s);
 		if (!s.hours_covered) {
 			coverage.textContent = 'No data yet';
 			empty.textContent =
@@ -187,6 +220,6 @@ document.addEventListener('DOMContentLoaded', () => {
 		drawTable(s);
 	};
 
-	buttons.forEach((b) => b.addEventListener('click', () => load(b.dataset.kindGroup)));
-	load('all');
+	kindButtons.forEach((b) => b.addEventListener('click', () => load({ ...state, kind: b.dataset.kindGroup })));
+	load(state);
 });

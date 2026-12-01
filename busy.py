@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""How busy the line past Desborough is, from the database passing_log.py writes.
+"""How busy each place on the map is, from the database passing_log.py writes.
 
-    python3 busy.py                       # data/passings.db
+    python3 busy.py                       # Desborough, from data/passings.db
+    python3 busy.py --place Kettering     # another place
     python3 busy.py path/to/passings.db   # a copy from the server
     python3 busy.py --freight             # freight only (or --passenger)
 
@@ -19,7 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional
 
-from passing_log import KINDS
+from passing_log import HOME, KINDS, PLACE_ORDER
 from train_info import LONDON
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -40,8 +41,8 @@ def _open(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
 
 
-def read_hours(path: Path, kinds: list[str]) -> tuple[set[int], dict[int, int]]:
-    """(UTC hours since 1970 the feed covered, trains of these kinds in each UTC hour)."""
+def read_hours(path: Path, kinds: list[str], place: str = HOME) -> tuple[set[int], dict[int, int]]:
+    """(UTC hours since 1970 the feed covered, trains of these kinds at this place in each UTC hour)."""
     if not path.exists():
         return set(), {}
     db = _open(path)
@@ -52,8 +53,13 @@ def read_hours(path: Path, kinds: list[str]) -> tuple[set[int], dict[int, int]]:
         except sqlite3.OperationalError:  # no coverage table yet
             return set(), {}
         marks = ",".join("?" * len(kinds))
-        trains = dict(db.execute(
-            f"SELECT ts / 3600, COUNT(*) FROM passings WHERE kind IN ({marks}) GROUP BY ts / 3600", kinds))
+        if "place" in {row[1] for row in db.execute("PRAGMA table_info(passings)")}:
+            where, args = f"kind IN ({marks}) AND place = ?", [*kinds, place]
+        elif place == HOME:  # a file from before every place was logged
+            where, args = f"kind IN ({marks})", kinds
+        else:
+            return covered, {}
+        trains = dict(db.execute(f"SELECT ts / 3600, COUNT(*) FROM passings WHERE {where} GROUP BY ts / 3600", args))
     finally:
         db.close()
     return covered, trains
@@ -97,24 +103,25 @@ def summarise(covered: set[int], trains: dict[int, int]) -> dict[str, Any]:
     }
 
 
-def load(path: Path, group: str = "all") -> dict[str, Any]:
-    covered, trains = read_hours(path, GROUPS[group])
-    return dict(summarise(covered, trains), group=group)
+def load(path: Path, group: str = "all", place: str = HOME) -> dict[str, Any]:
+    covered, trains = read_hours(path, GROUPS[group], place)
+    return dict(summarise(covered, trains), group=group, place=place, places=PLACE_ORDER)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("db", nargs="?", default="data/passings.db")
+    parser.add_argument("--place", choices=PLACE_ORDER, default=HOME)
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument("--freight", action="store_const", dest="group", const="freight", default="all")
     kind.add_argument("--passenger", action="store_const", dest="group", const="passenger")
     args = parser.parse_args()
 
-    s = load(Path(args.db), args.group)
+    s = load(Path(args.db), args.group, args.place)
     if not s["hours_covered"]:
         print(f"No complete hours in {args.db} yet (rows are saved every 30 minutes).")
         return
-    print(f"{s['trains']} trains past Desborough in {s['hours_covered']} hours of data, {s['first']} to {s['last']}\n")
+    print(f"{s['trains']} trains at {s['place']} in {s['hours_covered']} hours of data, {s['first']} to {s['last']}\n")
 
     print("Trains a day")
     for day in s["days"]:

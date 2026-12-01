@@ -302,7 +302,7 @@ class Listener(stomp.ConnectionListener):
         for action in extract_actions_from_td_batch(data):
             self.moves += 1
             entered = to_segment(action, self.segments)
-            if self.passings is not None and entered in self.passings.homes:
+            if self.passings is not None and entered in self.passings.watched:
                 train = action["descr"]
                 described = self.info.describe(train) if self.info is not None else None
                 self.passings.entered(train, entered, described, td_time(action))
