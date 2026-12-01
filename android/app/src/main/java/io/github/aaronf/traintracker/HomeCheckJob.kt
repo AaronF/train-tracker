@@ -11,22 +11,23 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Network
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
  * Starts the board when the phone comes home.
  *
- * Android runs this job only while the phone is on Wi-Fi, so away from any
- * Wi-Fi it costs nothing. When it runs it tries the broker: if that answers,
- * this is home and the board starts. If not (someone else's Wi-Fi, or the
- * broker is down) it looks again later. The job survives a reboot.
+ * There are two jobs, and Android runs each only when its kind of network is
+ * up: one for Wi-Fi, one for a VPN. Away from both they cost nothing. A job
+ * that runs tries the broker: if that answers, this is home (or a VPN back to
+ * it) and the board starts. If not (someone else's Wi-Fi, a VPN to somewhere
+ * else, or the broker is down) that job looks again later. Both survive a
+ * reboot.
  */
 class HomeCheckJob : JobService() {
 	override fun onStartJob(params: JobParameters): Boolean {
@@ -34,55 +35,69 @@ class HomeCheckJob : JobService() {
 		if (BoardService.running) return false
 
 		thread(name = "home-check") {
-			val home = brokerAnswers(if (Build.VERSION.SDK_INT >= 28) params.network else null)
-			Log.i(TAG, "home=$home")
+			val home = HomeNetwork.find(getSystemService(ConnectivityManager::class.java)) != null
+			Log.i(TAG, "job ${params.jobId}: home=$home")
 			jobFinished(params, false)
 			when {
-				!home -> schedule(this, LATER_MS)
+				// Only this job waits again. The other is still watching for its
+				// own kind of network and must not have its wait restarted.
+				!home -> schedule(this, params.jobId, LATER_MS)
 				// Android only lets an app in the background start a foreground
 				// service if battery optimisation is off for it.
 				canStartFromBackground(this) && BoardService.start(this) -> clearNudge(this)
 				else -> {
 					nudge(this)
-					schedule(this, LATER_MS)
+					schedule(this, params.jobId, LATER_MS)
 				}
 			}
 		}
 		return true
 	}
 
-	// Wi-Fi went away mid-check: true asks Android to run the job again.
+	// The network went away mid-check: true asks Android to run the job again.
 	override fun onStopJob(params: JobParameters): Boolean = true
-
-	private fun brokerAnswers(network: Network?): Boolean = try {
-		val socket = network?.socketFactory?.createSocket() ?: Socket()
-		socket.use { it.connect(InetSocketAddress(BuildConfig.MQTT_HOST, BuildConfig.MQTT_PORT), 3_000) }
-		true
-	} catch (e: IOException) {
-		false
-	}
 
 	companion object {
 		private const val TAG = "HomeCheckJob"
-		private const val JOB_ID = 1
+		private const val WIFI_JOB = 1
+		private const val VPN_JOB = 2
 		private const val NUDGE_CHANNEL = "nudge"
 		private const val NUDGE_ID = 2
 
 		const val SOON_MS = 60_000L
 		const val LATER_MS = 15 * 60_000L
 
-		/** Replaces any check already waiting. */
+		/** Replaces any checks already waiting. */
 		fun schedule(context: Context, delayMs: Long) {
-			val job = JobInfo.Builder(JOB_ID, ComponentName(context, HomeCheckJob::class.java))
-				.setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+			schedule(context, WIFI_JOB, delayMs)
+			schedule(context, VPN_JOB, delayMs)
+		}
+
+		private fun schedule(context: Context, jobId: Int, delayMs: Long) {
+			val job = JobInfo.Builder(jobId, ComponentName(context, HomeCheckJob::class.java))
 				.setMinimumLatency(delayMs)
 				.setPersisted(true)
-				.build()
-			context.getSystemService(JobScheduler::class.java).schedule(job)
+			if (jobId == VPN_JOB) {
+				// Asking for a particular kind of network needs Android 9.
+				if (Build.VERSION.SDK_INT < 28) return
+				job.setRequiredNetwork(
+					NetworkRequest.Builder()
+						.addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+						.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+						// A VPN that only routes the home network needn't offer the internet.
+						.removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+						.build(),
+				)
+			} else {
+				job.setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+			}
+			context.getSystemService(JobScheduler::class.java).schedule(job.build())
 		}
 
 		fun cancel(context: Context) {
-			context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+			val jobs = context.getSystemService(JobScheduler::class.java)
+			jobs.cancel(WIFI_JOB)
+			jobs.cancel(VPN_JOB)
 			clearNudge(context)
 		}
 

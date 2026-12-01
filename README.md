@@ -81,7 +81,7 @@ Open:
 
 `android/` is a small app that shows the Desborough board as an ongoing notification and a home-screen widget. It connects straight to the MQTT broker (port `1883`), so it does not need the web server.
 
-- It only runs at home: on Wi-Fi with the broker answering. It stops when Wi-Fi drops and a scheduled check starts it again when the phone is back.
+- It only runs at home: on Wi-Fi with the broker answering, or on a VPN that reaches the broker. It never tries bare mobile data. It stops when that network drops and a scheduled check starts it again when the phone is back.
 - It disconnects while the screen is off, so the backend's 5-second publishes don't keep waking the phone. The topics are retained, so the board is current again a moment after the screen comes on.
 - The broker details are read from `.env` at build time and end up inside the APK, so don't share the APK.
 - The board logic in `android/app/src/main/java/.../Board.kt` is a port of the board in `web/assets/src/js/main.js`. Keep the two in step.

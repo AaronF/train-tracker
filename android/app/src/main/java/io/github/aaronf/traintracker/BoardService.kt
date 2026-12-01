@@ -37,10 +37,11 @@ import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
  * Holds the MQTT connection and keeps the board notification and widget up to
  * date. It only lives while the phone is at home:
  *
- * - "At home" means on Wi-Fi with the broker answering. The broker is on the
- *   home network, so this needs no location permission and no Wi-Fi name.
- * - When Wi-Fi drops, or the broker can't be reached, the service removes its
- *   notification and stops. HomeCheckJob starts it again.
+ * - "At home" means the broker answers, over Wi-Fi or over a VPN back to the
+ *   house (see HomeNetwork). The broker is on the home network, so this needs
+ *   no location permission and no Wi-Fi name.
+ * - When that network drops, or the broker can't be reached, the service
+ *   removes its notification and stops. HomeCheckJob starts it again.
  * - While the screen is off it disconnects. The backend publishes every five
  *   seconds, which would otherwise wake the phone every five seconds all night.
  *   The topics are retained, so the board is current again a moment after the
@@ -55,9 +56,8 @@ class BoardService : Service() {
 
 	private var started = false
 	private var finished = false
-	private var wifi: Network? = null
+	private var link: Network? = null // the network the broker answered on
 	private var shown: Snapshot? = null
-	private var startedAt = 0L
 	private var quietUntil = 0L
 
 	@Volatile private var paused = false
@@ -69,18 +69,9 @@ class BoardService : Service() {
 	@Volatile private var lastDataAt = 0L
 	@Volatile private var disconnectedAt = 0L
 
-	private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
-		override fun onAvailable(network: Network) {
-			main.post {
-				if (wifi == null && !finished) {
-					wifi = network
-					connect(network)
-				}
-			}
-		}
-
+	private val networkCallback = object : ConnectivityManager.NetworkCallback() {
 		override fun onLost(network: Network) {
-			main.post { if (network == wifi) finish("wifi lost") }
+			main.post { if (network == link) finish("network lost") }
 		}
 	}
 
@@ -96,7 +87,6 @@ class BoardService : Service() {
 		override fun run() {
 			val now = SystemClock.elapsedRealtime()
 			when {
-				wifi == null && now - startedAt > NO_WIFI_MS -> finish("no wifi")
 				!paused && !connected && everConnected && now - disconnectedAt > GIVE_UP_MS -> finish("broker gone")
 				else -> {
 					// Catches a screen change the broadcast missed, such as the
@@ -155,13 +145,29 @@ class BoardService : Service() {
 		}
 
 		running = true
-		startedAt = SystemClock.elapsedRealtime()
 		shown = first
 		BoardState.publish(this, first)
+		// Every network, VPNs included: the callback only acts on the one in use.
 		connectivity.registerNetworkCallback(
-			NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-			wifiCallback,
+			NetworkRequest.Builder()
+				.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+				.removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+				.build(),
+			networkCallback,
 		)
+		worker.execute {
+			val network = HomeNetwork.find(connectivity)
+			main.post {
+				when {
+					finished -> Unit
+					network == null -> finish("broker not found on wifi or vpn")
+					else -> {
+						link = network
+						connect(network)
+					}
+				}
+			}
+		}
 		val screen = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
 		if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, screen, RECEIVER_NOT_EXPORTED)
 		else registerReceiver(screenReceiver, screen)
@@ -169,8 +175,9 @@ class BoardService : Service() {
 		return START_STICKY
 	}
 
-	// The connection is tied to the Wi-Fi network, so it can't wander onto
-	// mobile data, where the broker's address would mean something else.
+	// The connection is tied to the network the broker answered on, so it can't
+	// wander onto another one, where the broker's address would mean something
+	// else.
 	private fun connect(network: Network) {
 		worker.execute {
 			try {
@@ -240,7 +247,7 @@ class BoardService : Service() {
 				Thread.sleep(3_000)
 			}
 		}
-		// Wi-Fi, but not the one the broker is on.
+		// It answered the first knock and then nothing: treat it as not home.
 		main.post { finish("broker unreachable") }
 	}
 
@@ -382,7 +389,7 @@ class BoardService : Service() {
 		main.removeCallbacksAndMessages(null)
 		if (running) {
 			running = false
-			connectivity.unregisterNetworkCallback(wifiCallback)
+			connectivity.unregisterNetworkCallback(networkCallback)
 			unregisterReceiver(screenReceiver)
 		}
 		worker.execute {
@@ -404,7 +411,6 @@ class BoardService : Service() {
 		private const val NOTIFICATION_ID = 1
 		private const val TICK_MS = 10_000L
 		private const val STALE_AFTER_MS = 30_000L
-		private const val NO_WIFI_MS = 10_000L
 		private const val GIVE_UP_MS = 120_000L
 		private const val CONNECT_ATTEMPTS = 3
 		private const val QUIET_MS = 4_000L
