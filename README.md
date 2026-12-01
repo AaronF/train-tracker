@@ -95,6 +95,25 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## Busy times
+
+`watch_trains.py` records every train past Desborough on the fast lines in a SQLite file, `data/passings.db`: time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination, booked time and lateness when `train_info.py` knows them.
+
+- Rows are held in memory and saved in one batch every 30 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops, to keep writes to the cache SSD down. A crash or power cut loses at most the unsaved batch.
+- `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
+
+```bash
+python3 busy_report.py                      # trains a day per weekday, and a weekday x hour grid
+python3 busy_report.py path/to/passings.db  # a copy from the server
+python3 busy_report.py --freight            # or --passenger
+```
+
+For anything else, query the `passings` table directly (DB Browser for SQLite, `sqlite3`, pandas):
+
+```sql
+SELECT weekday, hour, COUNT(*) FROM passings GROUP BY weekday, hour;
+```
+
 ## Tests
 
 ```bash
@@ -119,6 +138,7 @@ Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:l
 | `train-tracker-web` | `python app.py` (Unraid "Post Arguments") | 1857 |
 
 - Mount your `.env` read-only at `/app/.env` in both (or pass the variables as plain env vars).
+- Map a host folder (e.g. `/mnt/user/appdata/train-tracker/data`) to `/app/data` on `train-tracker`, or `passings.db` is lost whenever the container is updated.
 - Logs go to stdout: `docker logs train-tracker`.
 - To update: Unraid Docker tab, container menu, **Update**. "Check for Updates" can wrongly report up-to-date.
 

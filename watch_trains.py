@@ -3,9 +3,11 @@ import datetime
 import json
 import logging
 import os
+import signal
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -13,6 +15,7 @@ from dotenv import load_dotenv
 import paho.mqtt.client as mqtt
 import stomp
 
+import passing_log
 import segment_maker
 import train_info
 
@@ -56,6 +59,13 @@ STATUS_INTERVAL_SECONDS = int(os.getenv("STATUS_INTERVAL_SECONDS", "600"))
 TRAIN_INFO = os.getenv("TRAIN_INFO", "1").lower() in ("1", "true", "yes")
 SCHEDULE_FILES = [f.strip() for f in os.getenv("SCHEDULE_FILES", "CIF_EM_TOC_FULL_DAILY,CIF_FREIGHT_FULL_DAILY").split(",") if f.strip()]
 MQTT_INFO_TOPIC = "trains/info"
+
+# A row for every train past Desborough in DATA_DIR/passings.db (see
+# passing_log.py), for working out busy times. Saved in one batch every
+# PASSING_FLUSH_SECONDS and on shutdown. DATA_DIR=off turns it off. Under
+# Docker, map a host folder to /app/data or the file goes with the container.
+DATA_DIR = os.getenv("DATA_DIR", "data")
+PASSING_FLUSH_SECONDS = int(os.getenv("PASSING_FLUSH_SECONDS", str(passing_log.FLUSH_SECONDS)))
 # =====================
 
 # Logs go to stdout (Docker rotates them). LOG_FILE=path appends to a file
@@ -129,10 +139,11 @@ def _track_off_map(train: str, action: dict[str, Any], segments: dict[str, Any],
 
 
 # Segment state
-def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
+def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> "str | None":
+    """Apply one TD step. Returns the segment id if the train moved into a new one."""
     train = action.get("descr")
     if not train:
-        return
+        return None
 
     if "to" in action:
         signal = action["to"]
@@ -151,7 +162,7 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
         # KG: W214, W218), and the copy stepping or being interposed used to
         # blank the train until the next real step.
         if current_segment and not target_segment and action.get("from") not in current_segment[1]["signals"]:
-            return
+            return None
 
         if current_segment:
             current_segment[1]["trains"].remove(train)
@@ -165,7 +176,9 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
         _track_off_map(train, action, segments,
                        current_segment[0] if current_segment else None,
                        target_segment[0] if target_segment else None)
-        return
+        if target_segment and (not current_segment or current_segment[0] != target_segment[0]):
+            return target_segment[0]
+        return None
 
     # Cancel (from only): remove the train only if it's still in the segment
     # holding the cancelled berth. At a TD boundary the old TD cancels its copy
@@ -178,6 +191,15 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> None:
             if train in segment["trains"] and berth in segment["signals"]:
                 segment["trains"].remove(train)
                 break
+    return None
+
+
+def td_time(action: dict[str, Any]) -> "float | None":
+    """When the TD says a step happened (it sends milliseconds since 1970)."""
+    try:
+        return int(action["time"]) / 1000
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def extract_actions_from_td_batch(data: Any) -> list[dict[str, Any]]:
@@ -242,11 +264,13 @@ def print_segments(segments: dict[str, Any]) -> None:
 # STOMP runtime
 class Listener(stomp.ConnectionListener):
     def __init__(self, conn: stomp.Connection, destination: str, segments: dict[str, Any],
-                 info: "train_info.TrainInfo | None" = None):
+                 info: "train_info.TrainInfo | None" = None,
+                 passings: "passing_log.PassingLog | None" = None):
         self.conn = conn
         self.destination = destination
         self.segments = segments
         self.info = info
+        self.passings = passings
         # Counted here (STOMP thread), read and reset by the status line.
         self.frames = 0
         self.moves = 0
@@ -275,7 +299,11 @@ class Listener(stomp.ConnectionListener):
 
         for action in extract_actions_from_td_batch(data):
             self.moves += 1
-            to_segment(action, self.segments)
+            entered = to_segment(action, self.segments)
+            if self.passings is not None and entered in self.passings.homes:
+                train = action["descr"]
+                described = self.info.describe(train) if self.info is not None else None
+                self.passings.entered(train, entered, described, td_time(action))
 
     def on_error(self, frame: Any) -> None:
         # Network Rail puts the reason in the "message" header; the body is usually empty.
@@ -392,10 +420,18 @@ def main() -> None:
         ).start()
 
     stomp_conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
-    listener = Listener(stomp_conn, DESTINATION, SEGMENTS, info)
+    passings = None
+    if DATA_DIR.lower() not in ("", "0", "off", "false", "no"):
+        passings = passing_log.PassingLog(Path(DATA_DIR), SEGMENTS, PASSING_FLUSH_SECONDS)
+        logging.info("passing_log file=%s every=%ss", passings.path.resolve(), PASSING_FLUSH_SECONDS)
+    listener = Listener(stomp_conn, DESTINATION, SEGMENTS, info, passings)
     stomp_conn.set_listener("", listener)
     stomp_retry = new_retry_state()
     next_status_at = time.time() + STATUS_INTERVAL_SECONDS
+
+    # `docker stop` sends SIGTERM, which by default ends Python without
+    # running `finally`, so unsaved passings would be lost on every update.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     try:
         while True:
@@ -419,6 +455,9 @@ def main() -> None:
             else:
                 logging.debug("mqtt_not_connected skipping_publish")
 
+            if passings is not None:
+                passings.flush_if_due()
+
             time.sleep(PUBLISH_INTERVAL_SECONDS)
     except KeyboardInterrupt:
         logging.info("shutdown_requested")
@@ -427,6 +466,10 @@ def main() -> None:
             stomp_conn.disconnect()
         except Exception:
             pass
+
+        # After STOMP, so no passing arrives once the last batch is saved.
+        if passings is not None:
+            passings.flush()
 
         try:
             mqtt_client.loop_stop()

@@ -6,3 +6,4 @@ td_test_data*
 __pycache__
 node_modules
 *.log
+data/
