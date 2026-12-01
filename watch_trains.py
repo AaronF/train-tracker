@@ -286,6 +286,8 @@ class Listener(stomp.ConnectionListener):
         is_movements = (getattr(frame, "headers", None) or {}).get("subscription") == "mvt"
         if not is_movements:
             self.frames += 1  # the status line watches the TD feed only
+            if self.passings is not None:
+                self.passings.alive()
         try:
             data = json.loads(frame.body)
         except json.JSONDecodeError:

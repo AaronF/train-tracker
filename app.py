@@ -3,12 +3,17 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, Response, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
+
+import busy
 
 load_dotenv()
 
 app = Flask(__name__, static_folder=None)
 WEB_DIR = Path(__file__).parent / "web"
+# The backend's passings.db. Under Docker, mount the backend's data folder at
+# /app/data here too (read-only is enough).
+DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 
 
 @app.route("/assets/config.js")
@@ -30,6 +35,21 @@ def mqtt_config():
 @app.route("/")
 def index():
 	return send_from_directory(WEB_DIR, "index.html")
+
+
+@app.route("/busy")
+def busy_page():
+	return send_from_directory(WEB_DIR, "busy.html")
+
+
+@app.route("/api/busy")
+def busy_summary():
+	group = request.args.get("kind", "all")
+	if group not in busy.GROUPS:
+		abort(400)
+	response = jsonify(busy.load(DATA_DIR / "passings.db", group))
+	response.headers["Cache-Control"] = "no-store"
+	return response
 
 
 @app.route("/<path:path>")

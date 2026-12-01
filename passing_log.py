@@ -4,10 +4,13 @@ A train is counted when it steps into the segment that holds Desborough on
 the Down Fast or Up Fast. The slow pair turns off to Corby before Desborough,
 so it is never counted.
 
+It also records each minute the TD feed was sending (the coverage table), so
+an outage reads as missing data rather than as a quiet spell.
+
 Rows are held in memory and saved to a SQLite file (data/passings.db) in one
 transaction every FLUSH_SECONDS, and when the backend stops. That keeps writes
 to the server's SSD to a few dozen a day. A crash loses at most the rows not
-yet saved. busy_report.py summarises the file.
+yet saved. busy.py summarises the file.
 """
 from __future__ import annotations
 
@@ -44,6 +47,9 @@ CREATE TABLE IF NOT EXISTS passings (
     late        INTEGER            -- minutes late, negative if early
 );
 CREATE INDEX IF NOT EXISTS passings_ts ON passings (ts);
+CREATE TABLE IF NOT EXISTS coverage (
+    minute INTEGER PRIMARY KEY     -- minutes since 1970, UTC, when TD frames arrived
+);
 """
 
 COLUMNS = ["ts", "time", "date", "weekday", "hour", "headcode", "kind", "direction",
@@ -95,6 +101,8 @@ class PassingLog:
         self.flush_seconds = flush_seconds
         self._last: dict[tuple[str, str], float] = {}
         self._pending: list[tuple[Any, ...]] = []
+        self._minutes: set[int] = set()
+        self._last_minute = -1
         self._lock = threading.Lock()  # entered() runs on the STOMP thread, flush() on the main one
         self._next_flush = time.monotonic() + flush_seconds
 
@@ -123,6 +131,15 @@ class PassingLog:
                 del self._pending[0]
         return True
 
+    def alive(self, when: Optional[float] = None) -> None:
+        """Call for every TD frame: marks this minute as covered."""
+        minute = int((time.time() if when is None else when) // 60)
+        if minute == self._last_minute:  # called many times a second; skip the lock
+            return
+        self._last_minute = minute
+        with self._lock:
+            self._minutes.add(minute)
+
     def flush_if_due(self) -> None:
         if time.monotonic() >= self._next_flush:
             self.flush()
@@ -132,7 +149,8 @@ class PassingLog:
         self._next_flush = time.monotonic() + self.flush_seconds
         with self._lock:
             rows, self._pending = self._pending, []
-        if not rows:
+            minutes, self._minutes = self._minutes, set()
+        if not rows and not minutes:
             return 0
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,12 +158,14 @@ class PassingLog:
             try:
                 with db:  # one transaction
                     db.executemany(f"INSERT INTO passings ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})", rows)
+                    db.executemany("INSERT OR IGNORE INTO coverage (minute) VALUES (?)", [(m,) for m in sorted(minutes)])
             finally:
                 db.close()
         except (OSError, sqlite3.Error) as exc:  # keep the map running; try again next time
             logging.error("passing_log_failed rows=%s error=%s", len(rows), exc)
             with self._lock:
                 self._pending = (rows + self._pending)[-MAX_PENDING:]
+                self._minutes |= minutes
             return 0
-        logging.info("passing_log_saved rows=%s", len(rows))
+        logging.info("passing_log_saved rows=%s minutes=%s", len(rows), len(minutes))
         return len(rows)

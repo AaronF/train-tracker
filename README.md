@@ -97,18 +97,20 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 ## Busy times
 
-`watch_trains.py` records every train past Desborough on the fast lines in a SQLite file, `data/passings.db`: time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination, booked time and lateness when `train_info.py` knows them.
+`watch_trains.py` records every train past Desborough on the fast lines in a SQLite file, `data/passings.db`: time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination, booked time and lateness when `train_info.py` knows them. It also records each minute the TD feed was sending (the `coverage` table), so the figures count only hours the tracker saw in full and an outage doesn't read as a quiet spell.
 
 - Rows are held in memory and saved in one batch every 30 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops, to keep writes to the cache SSD down. A crash or power cut loses at most the unsaved batch.
 - `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
 
+The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day and the busiest hours, for all trains, passenger or freight. The same summary is at `/api/busy?kind=all|passenger|freight`, and in the terminal:
+
 ```bash
-python3 busy_report.py                      # trains a day per weekday, and a weekday x hour grid
-python3 busy_report.py path/to/passings.db  # a copy from the server
-python3 busy_report.py --freight            # or --passenger
+python3 busy.py                      # trains a day per weekday, and a weekday x hour grid
+python3 busy.py path/to/passings.db  # a copy from the server
+python3 busy.py --freight            # or --passenger
 ```
 
-For anything else, query the `passings` table directly (DB Browser for SQLite, `sqlite3`, pandas):
+For anything else, query the tables directly (DB Browser for SQLite, `sqlite3`, pandas):
 
 ```sql
 SELECT weekday, hour, COUNT(*) FROM passings GROUP BY weekday, hour;
@@ -138,7 +140,7 @@ Every push to `main` runs the tests, then builds `ghcr.io/aaronf/train-tracker:l
 | `train-tracker-web` | `python app.py` (Unraid "Post Arguments") | 1857 |
 
 - Mount your `.env` read-only at `/app/.env` in both (or pass the variables as plain env vars).
-- Map a host folder (e.g. `/mnt/user/appdata/train-tracker/data`) to `/app/data` on `train-tracker`, or `passings.db` is lost whenever the container is updated.
+- Map a host folder (e.g. `/mnt/user/appdata/train-tracker/data`) to `/app/data` on `train-tracker`, or `passings.db` is lost whenever the container is updated. Map the same folder read-only on `train-tracker-web` for the `/busy` page.
 - Logs go to stdout: `docker logs train-tracker`.
 - To update: Unraid Docker tab, container menu, **Update**. "Check for Updates" can wrongly report up-to-date.
 

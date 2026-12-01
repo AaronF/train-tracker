@@ -16,11 +16,14 @@
 	<main class="mx-auto max-w-304 px-4 pt-5 pb-8 wide:px-6 wide:pt-8 wide:pb-12">
 		<header class="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-b-2 border-ink pb-4">
 			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]">Wellingborough to Market Harborough and Corby</h1>
-			<p class="flex items-center gap-2 text-[0.9375rem] text-muted tabular-nums" role="status">
-				<!-- One lamp of a colour-light signal: green live, yellow caution, red stopped. -->
-				<span class="grid size-4 flex-none place-items-center rounded-full bg-lamp before:size-2 before:rounded-full before:bg-aspect-yellow before:content-[''] in-data-[state=live]:before:bg-aspect-green in-data-[state=offline]:before:bg-aspect-red in-data-[state=error]:before:bg-aspect-red" aria-hidden="true"></span>
-				<span id="status_text">Connecting</span>
-			</p>
+			<div class="flex items-center gap-6">
+				<p class="flex items-center gap-2 text-[0.9375rem] text-muted tabular-nums" role="status">
+					<!-- One lamp of a colour-light signal: green live, yellow caution, red stopped. -->
+					<span class="grid size-4 flex-none place-items-center rounded-full bg-lamp before:size-2 before:rounded-full before:bg-aspect-yellow before:content-[''] in-data-[state=live]:before:bg-aspect-green in-data-[state=offline]:before:bg-aspect-red in-data-[state=error]:before:bg-aspect-red" aria-hidden="true"></span>
+					<span id="status_text">Connecting</span>
+				</p>
+				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="busy">Busy times</a>
+			</div>
 		</header>
 
 		<section class="border-b border-rule py-6" id="desborough" hidden>

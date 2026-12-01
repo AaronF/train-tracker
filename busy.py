@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""How busy the line past Desborough is, from the database passing_log.py writes.
+
+    python3 busy.py                       # data/passings.db
+    python3 busy.py path/to/passings.db   # a copy from the server
+    python3 busy.py --freight             # freight only (or --passenger)
+
+Only hours the TD feed was up for (nearly) all of count, so an outage reads
+as missing data, not a quiet spell. Each weekday-and-hour figure is the
+average over the hours of that kind we have. The web page's /api/busy serves
+the same summary.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import sqlite3
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Optional
+
+from passing_log import KINDS
+from train_info import LONDON
+
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+# An hour counts if the feed was up for at least this many of its minutes:
+# a reconnect of a minute or two still counts, a real outage doesn't.
+COVERED_MINUTES = 57
+
+GROUPS = {
+    "all": sorted(set(KINDS.values()) | {"other"}),
+    "passenger": ["express passenger", "stopping passenger", "passenger"],
+    "freight": ["freight", "light engine"],
+}
+
+
+def _open(path: Path) -> sqlite3.Connection:
+    # Read-only: the web container mounts the data folder read-only, and
+    # reading never adds writes to the server's SSD.
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+
+
+def read_hours(path: Path, kinds: list[str]) -> tuple[set[int], dict[int, int]]:
+    """(UTC hours since 1970 the feed covered, trains of these kinds in each UTC hour)."""
+    if not path.exists():
+        return set(), {}
+    db = _open(path)
+    try:
+        try:
+            covered = {h for (h,) in db.execute(
+                "SELECT minute / 60 FROM coverage GROUP BY minute / 60 HAVING COUNT(*) >= ?", (COVERED_MINUTES,))}
+        except sqlite3.OperationalError:  # no coverage table yet
+            return set(), {}
+        marks = ",".join("?" * len(kinds))
+        trains = dict(db.execute(
+            f"SELECT ts / 3600, COUNT(*) FROM passings WHERE kind IN ({marks}) GROUP BY ts / 3600", kinds))
+    finally:
+        db.close()
+    return covered, trains
+
+
+def summarise(covered: set[int], trains: dict[int, int]) -> dict[str, Any]:
+    """The summary the report and the web page show."""
+    hours: dict[tuple[int, int], int] = defaultdict(int)  # (weekday, hour) -> hours seen
+    counts: dict[tuple[int, int], int] = defaultdict(int)  # (weekday, hour) -> trains
+    for utc_hour in covered:
+        # UK time is UTC or UTC+1, so a UTC hour is exactly one local hour.
+        local = dt.datetime.fromtimestamp(utc_hour * 3600, tz=LONDON)
+        key = (local.weekday(), local.hour)
+        hours[key] += 1
+        counts[key] += trains.get(utc_hour, 0)
+
+    def avg(day: int, hour: int) -> Optional[float]:
+        seen = hours.get((day, hour))
+        return round(counts[(day, hour)] / seen, 2) if seen else None
+
+    cells = [[{"avg": avg(d, h), "hours": hours.get((d, h), 0)} for h in range(24)] for d in range(7)]
+    days = []
+    for d, name in enumerate(WEEKDAYS):
+        known = [c["avg"] for c in cells[d] if c["avg"] is not None]
+        days.append({
+            "weekday": name,
+            "avg": round(sum(known), 1) if known else None,
+            "complete": len(known) == 24,  # otherwise only part of the day is known
+        })
+    ranked = sorted(((c["avg"], d, h) for d, row in enumerate(cells) for h, c in enumerate(row) if c["avg"]), reverse=True)
+    dates = sorted(dt.datetime.fromtimestamp(h * 3600, tz=LONDON).date() for h in covered)
+    return {
+        "hours_covered": len(covered),
+        "trains": sum(trains.get(h, 0) for h in covered),
+        "first": dates[0].isoformat() if dates else None,
+        "last": dates[-1].isoformat() if dates else None,
+        "weekdays": WEEKDAYS,
+        "cells": cells,
+        "days": days,
+        "busiest": [{"weekday": WEEKDAYS[d], "hour": h, "avg": a} for a, d, h in ranked[:5]],
+    }
+
+
+def load(path: Path, group: str = "all") -> dict[str, Any]:
+    covered, trains = read_hours(path, GROUPS[group])
+    return dict(summarise(covered, trains), group=group)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("db", nargs="?", default="data/passings.db")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--freight", action="store_const", dest="group", const="freight", default="all")
+    kind.add_argument("--passenger", action="store_const", dest="group", const="passenger")
+    args = parser.parse_args()
+
+    s = load(Path(args.db), args.group)
+    if not s["hours_covered"]:
+        print(f"No complete hours in {args.db} yet (rows are saved every 30 minutes).")
+        return
+    print(f"{s['trains']} trains past Desborough in {s['hours_covered']} hours of data, {s['first']} to {s['last']}\n")
+
+    print("Trains a day")
+    for day in s["days"]:
+        if day["avg"] is not None:
+            note = "" if day["complete"] else "  (part of the day only)"
+            print(f"  {day['weekday']}  {day['avg']:5.0f}  {'#' * round(day['avg'] / 4)}{note}")
+
+    busiest = max(c["avg"] or 0 for row in s["cells"] for c in row) or 1
+    print("\nTrains an hour (hour starting; darker is busier, blank is no data)")
+    print("       " + "".join(f"{h:>3}" for h in range(24)))
+    shades = ".:-=+*#"
+    for name, row in zip(WEEKDAYS, s["cells"]):
+        cells = "".join(f"{'' if c['avg'] is None else shades[min(len(shades) - 1, int(c['avg'] / busiest * len(shades)))]:>3}"
+                        for c in row)
+        print(f"  {name}  {cells}")
+    print("\nBusiest hours: " + ", ".join(f"{b['weekday']} {b['hour']:02}:00 ({b['avg']:.1f})" for b in s["busiest"]))
+
+
+if __name__ == "__main__":
+    main()
