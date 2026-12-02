@@ -206,7 +206,7 @@ document.addEventListener('DOMContentLoaded', () => {
 		if (!s.hours_covered) {
 			coverage.textContent = 'No data yet';
 			empty.textContent =
-				'Nothing to show yet. Figures appear once the tracker has recorded a full hour, and it saves every 30 minutes.';
+				'Nothing to show yet. Figures appear once the tracker has recorded a full hour, and it saves every 2 minutes.';
 			empty.hidden = false;
 			charts.hidden = true;
 			return;

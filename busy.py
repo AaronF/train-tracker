@@ -119,7 +119,7 @@ def main() -> None:
 
     s = load(Path(args.db), args.group, args.place)
     if not s["hours_covered"]:
-        print(f"No complete hours in {args.db} yet (rows are saved every 30 minutes).")
+        print(f"No complete hours in {args.db} yet (rows are saved every 2 minutes).")
         return
     print(f"{s['trains']} trains at {s['place']} in {s['hours_covered']} hours of data, {s['first']} to {s['last']}\n")
 

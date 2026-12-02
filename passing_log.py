@@ -8,9 +8,10 @@ It also records each minute the TD feed was sending (the coverage table), so
 an outage reads as missing data rather than as a quiet spell.
 
 Rows are held in memory and saved to a SQLite file (data/passings.db) in one
-transaction every FLUSH_SECONDS, and when the backend stops. That keeps writes
-to the server's SSD to a few dozen a day. A crash loses at most the rows not
-yet saved. busy.py summarises the file.
+transaction every FLUSH_SECONDS (2 minutes), and when the backend stops: one
+small write instead of one per train, about 720 a day, tens of GB a year at
+most on the server's SSD. A crash or power cut loses at most the rows not yet
+saved. busy.py summarises the file.
 """
 from __future__ import annotations
 
@@ -85,12 +86,12 @@ KINDS = {
 # A train stepping between berths inside a place's segment, bouncing out and
 # back, or crossing from fast to slow line there, is still one visit.
 REPEAT_SECONDS = 15 * 60
-FLUSH_SECONDS = 30 * 60
+FLUSH_SECONDS = 2 * 60
 # A headcode that appears by renaming the train in a platform and is renamed
 # again without moving never ran anywhere (1Y03 -> 1H03 -> 1H10 at Kettering,
-# 1H03 probably mistyped). Its row is held this long so a second rename can
-# drop it; one that outlives this is saved.
-HOLD_SECONDS = 10 * 60
+# 1H03 probably mistyped, renamed again after 95 seconds). Its row is held
+# this long so a second rename can drop it; one that outlives this is saved.
+HOLD_SECONDS = 3 * 60
 # If saving keeps failing (missing mount, full disk), stop holding rows
 # beyond this many, about two weeks' worth, rather than grow without limit.
 MAX_PENDING = 20000
