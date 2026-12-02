@@ -139,8 +139,14 @@ def _track_off_map(train: str, action: dict[str, Any], segments: dict[str, Any],
 
 
 # Segment state
-def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> "str | None":
-    """Apply one TD step. Returns the segment id if the train moved into a new one."""
+def to_segment(action: dict[str, Any], segments: dict[str, Any], on_replaced: Any = None) -> "str | None":
+    """Apply one TD step. Returns the segment id if the train moved into a new one.
+
+    on_replaced(seg_id, old_headcodes, renamed) is called when the train takes
+    a segment over from others. `renamed` is true when it was interposed (no
+    `from`) rather than stepping in from elsewhere on the map: a headcode
+    change in place, as when a train turns round in a platform.
+    """
     train = action.get("descr")
     if not train:
         return None
@@ -171,6 +177,8 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any]) -> "str | None"
             if replaced:
                 logging.info("train_replaced seg=%s old=%s new=%s berth=%s:%s",
                              target_segment[0], ",".join(replaced), train, action.get("area_id", "?"), signal)
+                if on_replaced is not None:
+                    on_replaced(target_segment[0], replaced, current_segment is None and not action.get("from"))
             target_segment[1]["trains"].clear()
             target_segment[1]["trains"].append(train)
         _track_off_map(train, action, segments,
@@ -301,11 +309,20 @@ class Listener(stomp.ConnectionListener):
 
         for action in extract_actions_from_td_batch(data):
             self.moves += 1
-            entered = to_segment(action, self.segments)
-            if self.passings is not None and entered in self.passings.watched:
+            renames: list[tuple[str, list[str], bool]] = []
+            entered = to_segment(action, self.segments, lambda *r: renames.append(r))
+            if self.passings is None:
+                continue
+            when = td_time(action)
+            renamed_in = False
+            for seg_id, old, renamed in renames:
+                if renamed:
+                    renamed_in = True
+                    self.passings.renamed_in_place(seg_id, old)
+            if entered in self.passings.watched:
                 train = action["descr"]
                 described = self.info.describe(train) if self.info is not None else None
-                self.passings.entered(train, entered, described, td_time(action))
+                self.passings.entered(train, entered, described, when, renamed_in=renamed_in)
 
     def on_error(self, frame: Any) -> None:
         # Network Rail puts the reason in the "message" header; the body is usually empty.
@@ -471,7 +488,7 @@ def main() -> None:
 
         # After STOMP, so no passing arrives once the last batch is saved.
         if passings is not None:
-            passings.flush()
+            passings.flush(final=True)
 
         try:
             mqtt_client.loop_stop()

@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -257,3 +258,58 @@ def test_listener_logs_passing_with_td_time(segments, log):
     log.flush()
     [row] = saved(log)
     assert (row["headcode"], row["time"]) == ("1D63", "2026-12-01T08:16:00+00:00")
+
+
+# --- renames in place -------------------------------------------------------
+
+def replay(listener, steps, start):
+    """Feed TD steps one frame each, a minute apart from `start`."""
+    for i, (msg, step) in enumerate(steps):
+        body = {msg: dict(step, area_id="KG", time=str(int((start + 60 * i) * 1000)))}
+
+        class Frame:
+            headers = {}
+
+        Frame.body = json.dumps([body])
+        listener.on_message(Frame())
+
+
+def test_headcode_renamed_twice_in_place_is_dropped(segments, log):
+    # 1Y03 turned short at Kettering on 2 Dec: renamed 1H03, then 1H10, in berth 0059.
+    listener = wt.Listener(conn=None, destination="", segments=segments, passings=log)
+    start = at(2026, 12, 2, 7, 36)
+    replay(listener, [
+        ("CA_MSG", {"descr": "1Y03", "from": "6090", "to": "0059"}),
+        ("CC_MSG", {"descr": "1H03", "to": "0059"}),
+        ("CC_MSG", {"descr": "1H10", "to": "0059"}),
+        ("CA_MSG", {"descr": "1H10", "from": "0059", "to": "0072"}),
+    ], start)
+    log.flush(final=True)
+    assert [(r["headcode"], r["place"]) for r in saved(log)] == [("1Y03", "Kettering"), ("1H10", "Kettering")]
+
+
+def test_corby_turnround_keeps_arrival_and_departure(segments, log):
+    listener = wt.Listener(conn=None, destination="", segments=segments, passings=log)
+    replay(listener, [
+        ("CA_MSG", {"descr": "1Y05", "from": "3957", "to": "3959"}),
+        ("CA_MSG", {"descr": "1Y05", "from": "3959", "to": "3973"}),  # arrives in the platform
+        ("CC_MSG", {"descr": "1H12", "to": "3973"}),                  # renamed for the trip back
+        ("CA_MSG", {"descr": "1H12", "from": "3962", "to": "3958"}),  # leaves
+    ], at(2026, 12, 2, 8, 0))
+    log.flush(final=True)
+    assert [r["headcode"] for r in saved(log) if r["place"] == "Corby"] == ["1Y05", "1H12"]
+
+
+def test_renamed_row_is_held_then_saved(segments, log):
+    corby = seg_at(log, "Corby", "up")
+    t = at(2026, 12, 2, 8, 0)
+    log.entered("1H12", corby, when=t, renamed_in=True)
+    assert log.flush(now=t + 60) == 0          # held: a second rename could still drop it
+    assert log.flush(now=t + passing_log.HOLD_SECONDS) == 1
+    assert [r["headcode"] for r in saved(log)] == ["1H12"]
+
+
+def test_final_flush_saves_held_rows(segments, log):
+    t = at(2026, 12, 2, 8, 0)
+    log.entered("1H12", seg_at(log, "Corby", "up"), when=t, renamed_in=True)
+    assert log.flush(final=True, now=t + 1) == 1

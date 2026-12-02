@@ -86,6 +86,11 @@ KINDS = {
 # back, or crossing from fast to slow line there, is still one visit.
 REPEAT_SECONDS = 15 * 60
 FLUSH_SECONDS = 30 * 60
+# A headcode that appears by renaming the train in a platform and is renamed
+# again without moving never ran anywhere (1Y03 -> 1H03 -> 1H10 at Kettering,
+# 1H03 probably mistyped). Its row is held this long so a second rename can
+# drop it; one that outlives this is saved.
+HOLD_SECONDS = 10 * 60
 # If saving keeps failing (missing mount, full disk), stop holding rows
 # beyond this many, about two weeks' worth, rather than grow without limit.
 MAX_PENDING = 20000
@@ -123,6 +128,8 @@ class PassingLog:
         self.watched = place_segments(segments)
         self.flush_seconds = flush_seconds
         self._last: dict[tuple[str, str, str], float] = {}
+        # headcode -> (row, segment, when) for rows that began with a rename in place
+        self._interim: dict[str, tuple[tuple[Any, ...], str, float]] = {}
         self._pending: list[tuple[Any, ...]] = []
         self._minutes: set[int] = set()
         self._last_minute = -1
@@ -130,8 +137,12 @@ class PassingLog:
         self._next_flush = time.monotonic() + flush_seconds
 
     def entered(self, headcode: str, seg_id: str, info: Optional[dict[str, Any]] = None,
-                when: Optional[float] = None) -> bool:
-        """Call when a train steps into a new segment. True if a passing was recorded."""
+                when: Optional[float] = None, renamed_in: bool = False) -> bool:
+        """Call when a train steps into a new segment. True if a passing was recorded.
+
+        renamed_in: the train got here by a headcode change in place, so the
+        row may yet be dropped by renamed_in_place().
+        """
         watched = self.watched.get(seg_id)
         if watched is None:
             return False
@@ -154,7 +165,23 @@ class PassingLog:
             self._pending.append(row)
             if len(self._pending) > MAX_PENDING:
                 del self._pending[0]
+            if renamed_in:
+                self._interim[headcode] = (row, seg_id, when)
         return True
+
+    def renamed_in_place(self, seg_id: str, old_headcodes: list[str]) -> None:
+        """Call when trains in a segment are renamed without moving. Any of them
+        that itself only arrived by a rename there never ran: drop its row."""
+        with self._lock:
+            for headcode in old_headcodes:
+                interim = self._interim.get(headcode)
+                if interim is None or interim[1] != seg_id:
+                    continue
+                del self._interim[headcode]
+                if any(row is interim[0] for row in self._pending):
+                    self._pending = [row for row in self._pending if row is not interim[0]]
+                    logging.info("passing_dropped headcode=%s place=%s reason=renamed_in_place",
+                                 headcode, self.watched[seg_id][0])
 
     def alive(self, when: Optional[float] = None) -> None:
         """Call for every TD frame: marks this minute as covered."""
@@ -169,11 +196,22 @@ class PassingLog:
         if time.monotonic() >= self._next_flush:
             self.flush()
 
-    def flush(self) -> int:
-        """Save the rows held in memory. Returns how many were saved."""
+    def flush(self, final: bool = False, now: Optional[float] = None) -> int:
+        """Save the rows held in memory. Returns how many were saved.
+
+        Rows from a rename in place younger than HOLD_SECONDS wait for the
+        next flush, unless this is the final one.
+        """
         self._next_flush = time.monotonic() + self.flush_seconds
+        now = time.time() if now is None else now
         with self._lock:
-            rows, self._pending = self._pending, []
+            if final:
+                self._interim = {}
+            else:
+                self._interim = {h: v for h, v in self._interim.items() if now - v[2] < HOLD_SECONDS}
+            held = [v[0] for v in self._interim.values()]
+            rows = [row for row in self._pending if not any(row is h for h in held)]
+            self._pending = [row for row in self._pending if any(row is h for h in held)]
             minutes, self._minutes = self._minutes, set()
         if not rows and not minutes:
             return 0
