@@ -30,4 +30,6 @@ COPY --from=web /src/web/assets/node_modules/mqtt/dist/mqtt.min.js web/assets/no
 #   backend (default):  python watch_trains.py
 #   web UI on :1857:    python app.py
 EXPOSE 1857
+# Unraid shows this on the Docker page (the template's Icon URL overrides it).
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/AaronF/train-tracker/main/web/icon.png"
 CMD ["python", "watch_trains.py"]
