@@ -48,12 +48,14 @@ document.addEventListener('DOMContentLoaded', () => {
 		tipFor = null;
 		tip.hidden = true;
 	};
-	heatmap.addEventListener('pointerover', (e) => {
+	// Squares in any chart (the hour heatmap, the calendar) carry data-title.
+	charts.addEventListener('pointerover', (e) => {
 		const cell = e.target.closest('[data-title]');
 		if (cell) showTip(cell);
+		else hideTip();
 	});
-	heatmap.addEventListener('pointerleave', hideTip);
-	heatmap.addEventListener('click', (e) => {
+	charts.addEventListener('pointerleave', hideTip);
+	charts.addEventListener('click', (e) => {
 		const cell = e.target.closest('[data-title]');
 		if (cell && cell !== tipFor) showTip(cell);
 		else hideTip();
@@ -145,6 +147,66 @@ document.addEventListener('DOMContentLoaded', () => {
 		);
 	};
 
+	// The last year, a column per week (Monday first), shaded by trains that
+	// day. Days with only part of their hours recorded are hatched, so an
+	// outage doesn't read as a quiet day.
+	const drawCalendar = (s) => {
+		const byDate = new Map(s.calendar.map((d) => [d.date, d]));
+		const max = Math.max(0, ...s.calendar.filter((d) => d.complete).map((d) => d.trains));
+		const iso = (d) => `${d.getFullYear()}-${hh(d.getMonth() + 1)}-${hh(d.getDate())}`;
+		const today = new Date();
+		today.setHours(12, 0, 0, 0); // noon, so adding days never trips over a clock change
+		const start = new Date(today);
+		start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 52 * 7); // the Monday 52 weeks back
+
+		const grid = el('div', 'cal-grid');
+		grid.append(el('span'), ...['Mon', '', 'Wed', '', 'Fri', '', ''].map((d) => el('span', 'heat-day', d)));
+		let lastMonth = -1;
+		for (const week = new Date(start); week <= today; week.setDate(week.getDate() + 7)) {
+			// A month name over the first week that starts in it.
+			const month = week.getMonth();
+			grid.append(el('span', 'cal-month', month !== lastMonth ? week.toLocaleDateString('en-GB', { month: 'short' }) : ''));
+			lastMonth = month;
+			for (let i = 0; i < 7; i += 1) {
+				const day = new Date(week);
+				day.setDate(day.getDate() + i);
+				if (day > today) {
+					grid.append(el('span'));
+					continue;
+				}
+				const cell = el('span', 'cal-cell');
+				const entry = byDate.get(iso(day));
+				cell.dataset.title = day.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+				if (!entry) {
+					cell.classList.add('cal-empty');
+					cell.dataset.detail = 'No data';
+				} else if (!entry.complete) {
+					cell.classList.add('heat-none');
+					cell.dataset.detail = `${plural(entry.trains, 'train')} in the ${plural(entry.hours, 'hour')} recorded (part of the day missing)`;
+				} else {
+					cell.style.background = `var(--seq-${shade(entry.trains, max)})`;
+					cell.dataset.detail = plural(entry.trains, 'train') + (entry.hours < 24 ? ` (${entry.hours} hours recorded)` : '');
+				}
+				grid.append(cell);
+			}
+		}
+		const calendar = document.getElementById('calendar');
+		calendar.replaceChildren(grid);
+		const busiest = s.calendar.filter((d) => d.complete).sort((a, b) => b.trains - a.trains)[0];
+		calendar.setAttribute('aria-label', busiest
+			? `Calendar of trains each day over the last year. Busiest day: ${shortDate(busiest.date)}, ${plural(busiest.trains, 'train')}.`
+			: 'Calendar of trains each day over the last year. No complete days recorded yet.');
+
+		document.getElementById('cal_legend_ramp').replaceChildren(
+			...Array.from({ length: STEPS }, (_, i) => {
+				const swatch = el('span', 'inline-block h-3 w-5');
+				swatch.style.background = `var(--seq-${i})`;
+				return swatch;
+			}),
+		);
+		document.getElementById('cal_legend_max').textContent = max ? `${max.toLocaleString('en-GB')} a day` : 'No complete days yet';
+	};
+
 	const drawBusiest = (s) => {
 		document.getElementById('busiest').replaceChildren(
 			...s.busiest.map((b) => {
@@ -216,6 +278,7 @@ document.addEventListener('DOMContentLoaded', () => {
 		drawCoverage(s);
 		drawHeatmap(s);
 		drawDays(s);
+		drawCalendar(s);
 		drawBusiest(s);
 		drawTable(s);
 	};

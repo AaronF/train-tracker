@@ -56,6 +56,22 @@
 			</section>
 
 			<section class="border-b border-rule py-6">
+				<h2 class="font-bold">Through the year</h2>
+				<p class="mt-1 text-sm text-muted">Trains each day, both directions, over the last year. Hover or tap a square for the figure.</p>
+				<!-- Built by busy.js: a column per week, Monday at the top. -->
+				<div class="mt-4 overflow-x-auto pb-1" id="calendar" role="img"></div>
+				<div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums" aria-hidden="true">
+					<span id="cal_legend_min">0</span>
+					<span class="flex gap-0.5" id="cal_legend_ramp"></span>
+					<span id="cal_legend_max"></span>
+					<span class="ml-4 inline-block size-3 heat-none"></span>
+					<span>Part of the day missing</span>
+					<span class="ml-4 inline-block size-3 cal-empty"></span>
+					<span>No data</span>
+				</div>
+			</section>
+
+			<section class="border-b border-rule py-6">
 				<h2 class="font-bold">Busiest hours</h2>
 				<ol class="mt-3 grid gap-1 text-[0.9375rem] tabular-nums" id="busiest"></ol>
 			</section>

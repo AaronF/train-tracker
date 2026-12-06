@@ -27,6 +27,9 @@ WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 # An hour counts if the feed was up for at least this many of its minutes:
 # a reconnect of a minute or two still counts, a real outage doesn't.
 COVERED_MINUTES = 57
+# A day on the calendar counts as complete with this many covered hours (a
+# clock-change day has 23 or 25). Below it, the day's total is only partial.
+COMPLETE_DAY_HOURS = 22
 
 GROUPS = {
     "all": sorted(set(KINDS.values()) | {"other"}),
@@ -69,12 +72,16 @@ def summarise(covered: set[int], trains: dict[int, int]) -> dict[str, Any]:
     """The summary the report and the web page show."""
     hours: dict[tuple[int, int], int] = defaultdict(int)  # (weekday, hour) -> hours seen
     counts: dict[tuple[int, int], int] = defaultdict(int)  # (weekday, hour) -> trains
+    date_hours: dict[dt.date, int] = defaultdict(int)  # local date -> hours covered
+    date_trains: dict[dt.date, int] = defaultdict(int)  # local date -> trains in those hours
     for utc_hour in covered:
         # UK time is UTC or UTC+1, so a UTC hour is exactly one local hour.
         local = dt.datetime.fromtimestamp(utc_hour * 3600, tz=LONDON)
         key = (local.weekday(), local.hour)
         hours[key] += 1
         counts[key] += trains.get(utc_hour, 0)
+        date_hours[local.date()] += 1
+        date_trains[local.date()] += trains.get(utc_hour, 0)
 
     def avg(day: int, hour: int) -> Optional[float]:
         seen = hours.get((day, hour))
@@ -90,7 +97,10 @@ def summarise(covered: set[int], trains: dict[int, int]) -> dict[str, Any]:
             "complete": len(known) == 24,  # otherwise only part of the day is known
         })
     ranked = sorted(((c["avg"], d, h) for d, row in enumerate(cells) for h, c in enumerate(row) if c["avg"]), reverse=True)
-    dates = sorted(dt.datetime.fromtimestamp(h * 3600, tz=LONDON).date() for h in covered)
+    dates = sorted(date_hours)
+    # One entry per day with any data, for the calendar through the year.
+    calendar = [{"date": d.isoformat(), "trains": date_trains[d], "hours": date_hours[d],
+                 "complete": date_hours[d] >= COMPLETE_DAY_HOURS} for d in dates]
     return {
         "hours_covered": len(covered),
         "trains": sum(trains.get(h, 0) for h in covered),
@@ -100,6 +110,7 @@ def summarise(covered: set[int], trains: dict[int, int]) -> dict[str, Any]:
         "cells": cells,
         "days": days,
         "busiest": [{"weekday": WEEKDAYS[d], "hour": h, "avg": a} for a, d, h in ranked[:5]],
+        "calendar": calendar,
     }
 
 

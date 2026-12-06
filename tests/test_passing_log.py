@@ -313,3 +313,18 @@ def test_final_flush_saves_held_rows(segments, log):
     t = at(2026, 12, 2, 8, 0)
     log.entered("1H12", seg_at(log, "Corby", "up"), when=t, renamed_in=True)
     assert log.flush(final=True, now=t + 1) == 1
+
+
+def test_calendar_marks_complete_and_partial_days(log):
+    home = desborough(log)
+    cover(log, at(2026, 12, 2, 0, 0), 24)   # a whole day
+    cover(log, at(2026, 12, 3, 6, 0), 5)    # only 06:00-11:00
+    log.entered("1A01", home, when=at(2026, 12, 2, 8, 0))
+    log.entered("1A02", home, when=at(2026, 12, 2, 17, 0))
+    log.entered("1A03", home, when=at(2026, 12, 3, 7, 0))
+    log.entered("1A04", home, when=at(2026, 12, 3, 20, 0))  # outside the covered hours: not counted
+    log.flush(final=True)
+    assert busy.load(log.path)["calendar"] == [
+        {"date": "2026-12-02", "trains": 2, "hours": 24, "complete": True},
+        {"date": "2026-12-03", "trains": 1, "hours": 5, "complete": False},
+    ]

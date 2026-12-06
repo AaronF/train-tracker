@@ -59,8 +59,9 @@
 	--kind-empty: #5b4a8a;
 	--kind-other: #454f53;
 
-	/* Busy-times page. A one-hue blue ramp for "how many", lightest the
-	   fewest; the bars take the middle of the same ramp. */
+	/* Busy-times page. A one-hue blue ramp for "how many": lightest the
+	   fewest, darkest the busiest, in both themes. The bars take the middle
+	   of the same ramp. */
 	--seq-0: #cce3fd;
 	--seq-1: #9dc8f7;
 	--seq-2: #6aabf1;
@@ -90,14 +91,6 @@
 		--kind-freight: #9a6a0c;
 		--kind-empty: #7a66b8;
 		--kind-other: #5f6b70;
-		/* The ramp turns round on a dark panel: the fewest sit closest to it. */
-		--seq-0: #0e3d7e;
-		--seq-1: #1757ac;
-		--seq-2: #2370cd;
-		--seq-3: #338ced;
-		--seq-4: #6aabf1;
-		--seq-5: #9dc8f7;
-		--seq-6: #cce3fd;
 		--bar: #338ced;
 	}
 }
@@ -342,12 +335,58 @@
 		cursor: default;
 
 		&:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+		/* The darkest (busiest) blues sit close to a dark panel: a faint edge
+		   keeps each square apart from it. */
+		@media (prefers-color-scheme: dark) {
+			box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+		}
 	}
 
 	/* No data yet: hatched, so it never reads as "no trains". */
 	.heat-none {
 		background: repeating-linear-gradient(45deg, var(--rule) 0 1px, transparent 1px 5px);
 		box-shadow: inset 0 0 0 1px var(--rule);
+	}
+
+	/* The year: a column per week, a row per weekday. Squares shrink with the
+	   screen down to a floor, then the calendar scrolls sideways. */
+	.cal-grid {
+		--cal-cell: clamp(0.625rem, calc((100vw - 7rem) / 54), 1.125rem);
+		display: grid;
+		grid-auto-flow: column;
+		grid-template-rows: 1rem repeat(7, var(--cal-cell));
+		grid-template-columns: 2.25rem;
+		grid-auto-columns: var(--cal-cell);
+		gap: 2px;
+		align-items: center;
+		width: max-content;
+	}
+
+	.cal-month {
+		align-self: start;
+		color: var(--muted);
+		font-size: 0.75rem;
+		line-height: 1;
+		white-space: nowrap;
+	}
+
+	.cal-cell {
+		width: var(--cal-cell);
+		height: var(--cal-cell);
+		border-radius: 2px;
+
+		&:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+		@media (prefers-color-scheme: dark) {
+			box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+		}
+	}
+
+	/* Before logging started, or a day the tracker was off: an outline only. */
+	.cal-empty {
+		box-shadow: inset 0 0 0 1px var(--rule);
+		opacity: 0.6;
 	}
 
 	.day-bar {

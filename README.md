@@ -102,7 +102,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 - Rows are held in memory and saved in one batch every 2 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops (including Unraid restarts and updates), to keep writes to the cache SSD down. A crash, power cut or `docker kill` loses at most the unsaved batch. A row from a rename in place is held up to 3 minutes before it is saved, in case it is renamed again.
 - `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
 
-The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
+The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day, a calendar of trains each day over the last year (days with less than 22 hours recorded are hatched) and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
 
 ```bash
 python3 busy.py                      # Desborough: trains a day per weekday, and a weekday x hour grid
