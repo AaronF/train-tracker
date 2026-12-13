@@ -1,4 +1,6 @@
 @import "tailwindcss" source("../../..");
+/* The map page (map.html). Its own rules are at the end of this file. */
+@import "leaflet/dist/leaflet.css";
 
 /*
  * A signal-box track diagram: grey panel, dark rails split into sections,
@@ -409,5 +411,162 @@
 		font-size: 0.8125rem;
 		line-height: 1.35;
 		pointer-events: none;
+	}
+}
+
+/* --- Map page (map.html) --------------------------------------------------
+   Leaflet's stylesheet is not in a layer, so neither are these: they have to
+   come after it to win. */
+
+.leaflet-container {
+	background: var(--panel);
+	font-family: var(--font-sans);
+}
+
+/* The background map is there for bearings; colour on it means a train. So
+   it is washed out, and turned dark with the rest of the page. */
+.leaflet-tile-pane { filter: grayscale(0.8) contrast(0.9); }
+
+@media (prefers-color-scheme: dark) {
+	.leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(0.7) brightness(0.9) contrast(0.85); }
+}
+
+.leaflet-bar a,
+.leaflet-bar a:hover {
+	border-color: var(--rule);
+	background: var(--panel);
+	color: var(--ink);
+}
+
+.leaflet-container .leaflet-control-attribution {
+	background: color-mix(in srgb, var(--panel) 80%, transparent);
+	color: var(--muted);
+
+	& a { color: inherit; }
+}
+
+/* The hairline keeps a dark popup apart from the dark map. */
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+	background: var(--panel);
+	box-shadow: 0 3px 14px rgb(0 0 0 / 0.4), 0 0 0 1px var(--rule);
+	color: var(--ink);
+}
+
+.leaflet-popup-content {
+	margin: 0.625rem 0.875rem;
+	font-size: 0.875rem;
+	line-height: 1.4;
+
+	& p { margin: 0; }
+}
+
+/* The tracked lines: a pale bed under the rail lifts them off the map. */
+.map-bed { stroke: var(--panel); stroke-opacity: 0.85; }
+.map-rail { stroke: var(--rail); }
+
+.map-stop {
+	stroke: var(--rail);
+	fill: var(--panel);
+	fill-opacity: 1;
+}
+
+/* map.js pushes each name off the line with `translate`. */
+.map-place {
+	position: absolute;
+	top: 0;
+	left: 0;
+	white-space: nowrap;
+}
+
+.map-place-plain {
+	color: var(--ink);
+	font-size: 0.8125rem;
+	font-weight: 700;
+	line-height: 1.25rem;
+	text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel), 0 0 4px var(--panel);
+}
+
+/* A train: a dot on the line where it is, tied to the diagram's block in its
+   type colour, pointed the way it is heading. The block's size is also in
+   MARKER in map.js, which stands it off the line with `translate` and sizes
+   and turns the tie to match. */
+.map-train-icon {
+	filter: drop-shadow(0 0 1px var(--panel)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.45));
+
+	&:focus-visible {
+		outline: none;
+		filter: drop-shadow(0 0 2px var(--ink)) drop-shadow(0 0 2px var(--ink));
+	}
+
+	/* Sliding on to the next segment. */
+	&.moving,
+	&.moving .map-train,
+	&.moving .map-train-lead { transition: transform 1s ease-in-out, translate 1s ease-in-out, rotate 1s ease-in-out, width 1s ease-in-out; }
+}
+
+/* Positions are only trustworthy while updates are arriving. */
+body:not([data-state="live"]) .map-train-mark { opacity: 0.4; }
+
+.map-train-spot {
+	position: absolute;
+	top: -4px;
+	left: -4px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--kind, var(--kind-other));
+}
+
+.map-train-lead {
+	position: absolute;
+	top: -1px;
+	left: 0;
+	height: 2px;
+	transform-origin: 0 50%;
+	background: var(--kind, var(--kind-other));
+}
+
+.map-train {
+	--point: 6px;
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 42px;
+	height: 20px;
+	background: var(--kind, var(--kind-other));
+	color: #fff;
+	font-size: 0.8125rem;
+	font-weight: 700;
+	line-height: 1;
+	letter-spacing: 0.03em;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+
+	&[data-point="n"] {
+		height: 26px;
+		padding-top: var(--point);
+		clip-path: polygon(0 var(--point), 50% 0, 100% var(--point), 100% 100%, 0 100%);
+	}
+
+	&[data-point="s"] {
+		height: 26px;
+		padding-bottom: var(--point);
+		clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--point)), 50% 100%, 0 calc(100% - var(--point)));
+	}
+
+	&[data-point="e"] {
+		width: 48px;
+		padding-right: var(--point);
+		clip-path: polygon(0 0, calc(100% - var(--point)) 0, 100% 50%, calc(100% - var(--point)) 100%, 0 100%);
+	}
+
+	&[data-point="w"] {
+		width: 48px;
+		padding-left: var(--point);
+		clip-path: polygon(var(--point) 0, 100% 0, 100% 100%, var(--point) 100%, 0 50%);
 	}
 }

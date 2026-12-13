@@ -28,7 +28,7 @@ from typing import Any, Optional
 from train_info import LONDON
 
 # The berth each line passes each place in. Keep in step with `places` in
-# web/assets/src/js/main.js (a test checks they match).
+# web/assets/src/js/lib/tracker.js (a test checks they match).
 PLACES = {
     "line_1": {"Wellingborough": "0027", "Kettering": "0053", "Desborough": "0195", "Market Harborough": "0209"},
     "line_2": {"Wellingborough": "0028", "Kettering": "0054", "Desborough": "0194", "Market Harborough": "0214"},

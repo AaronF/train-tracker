@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 # Single source of truth for the segment layout, shared with the web UI
-# (web/assets/src/js/main.js fetches the same file). Each line is a list of
+# (web/assets/src/js/lib/tracker.js fetches the same file). Each line is a list of
 # segments; each segment is the list of TD signal berths it covers.
 SEGMENTS_FILE = Path(__file__).parent / "web" / "segments.json"
 

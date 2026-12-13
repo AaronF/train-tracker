@@ -1,86 +1,7 @@
-// Segment layout comes from web/segments.json, the same file the backend reads,
-// so the diagram and the backend's SEGxx ids can't drift apart.
-
-// How the lines in segments.json are drawn. Each route is a pair of tracks.
-// segments.json lists every line from its southern end, so "far" means
-// northbound and "near" means southbound. Within a pair the northbound track
-// comes first: trains keep left, so it sits on top when the diagram runs left
-// to right, and on the left when it runs north-up.
-//
-// Lines carry their railway names: "Down" runs away from London, "Up" towards
-// it. Lines 1 and 2 are the fast pair; 3 and 4 are the slow pair, which
-// carries on to Corby.
-//
-// `places` names the segment that holds a given signal berth, so the names
-// follow the berths if segments.json is regrouped. Stations are placed from
-// the OpenTrainTimes signalling map and from where trains dwell. Desborough
-// (closed, so not on that map) is placed from train timings: it sits about
-// a quarter of a mile south of signals 195/198, inside berths 0195 and 0194.
-const ROUTES = [
-	{
-		tracks: [
-			{
-				line: 'line_1',
-				towards: 'far',
-				name: 'Down Fast',
-				places: { Wellingborough: '0027', Kettering: '0053', Desborough: '0195', 'Market Harborough': '0209' },
-			},
-			{
-				line: 'line_2',
-				towards: 'near',
-				name: 'Up Fast',
-				places: { Wellingborough: '0028', Kettering: '0054', Desborough: '0194', 'Market Harborough': '0214' },
-			},
-		],
-	},
-	{
-		tracks: [
-			{
-				line: 'line_3',
-				towards: 'far',
-				name: 'Down Slow',
-				places: { Wellingborough: '6063', Kettering: '0057', Corby: '3975' },
-			},
-			{
-				line: 'line_4',
-				towards: 'near',
-				name: 'Up Slow',
-				places: { Wellingborough: '6066', Kettering: '0059', Corby: '3962' },
-			},
-		],
-	},
-];
-
-// The place the departure board watches.
-const HOME = 'Desborough';
-
-// Named places trains pass without a station to stop at (Desborough's closed
-// in 1968). Drawn with a broken platform, so they don't read as
-// somewhere a train calls.
-const NO_STATION = new Set(['Desborough']);
-
-// The backend publishes every 5 seconds; well past that, something has stopped.
-const STALE_AFTER_MS = 30_000;
-
-// The first digit of a headcode is the class of train. `kind` picks the
-// marker colour (see the legend in index.html and --kind-* in main.css).
-const TRAIN_CLASSES = {
-	0: { type: 'Light locomotive', kind: 'other' },
-	1: { type: 'Express passenger', kind: 'express' },
-	2: { type: 'Stopping passenger', kind: 'stopping' },
-	3: { type: 'Parcels or priority empty stock', kind: 'empty' },
-	4: { type: 'Freight, up to 75 mph', kind: 'freight' },
-	5: { type: 'Empty coaching stock', kind: 'empty' },
-	6: { type: 'Freight, up to 60 mph', kind: 'freight' },
-	7: { type: 'Freight, up to 45 mph', kind: 'freight' },
-	8: { type: 'Freight, up to 35 mph', kind: 'freight' },
-	9: { type: 'Special working', kind: 'other' },
-};
-
-const trainClass = (headcode) =>
-	/^\d[A-Z]\d\d$/.test(headcode)
-		? TRAIN_CLASSES[headcode[0]]
-		: { type: 'Not a standard headcode', kind: 'other' };
+// The track diagram and the Desborough departure board. What the lines are,
+// the live connection and the train list are in lib/tracker.js, shared with
+// the map (map.js).
+import { ROUTES, HOME, NO_STATION, trainClass, el, locateSegments, service, loadLayout, headcodeIn, renderTrainList, connect } from './lib/tracker.js';
 
 // Tailwind classes for the pieces built here. The track geometry itself
 // (stretch, seg, place, train, entry) is in main.css.
@@ -110,58 +31,12 @@ const CLS = {
 	boardDesc: 'order-last col-span-full pl-[4.25ch] wide:order-none wide:col-span-1 wide:pl-0',
 	boardStatus: 'text-right whitespace-nowrap',
 	boardEmpty: 'col-span-2 wide:col-span-3',
-	cell: 'border-t border-rule py-1.5 pr-5 last:pr-0 wide:pr-10',
-	headcode: 'font-bold tracking-[0.03em] tabular-nums',
-	swatch: 'mr-2 inline-block size-3 bg-kind',
-};
-
-const el = (tag, className, text) => {
-	const node = document.createElement(tag);
-	if (className) node.className = className;
-	if (text !== undefined) node.textContent = text;
-	return node;
-};
-
-// One location name per segment: the place itself, or where it lies
-// relative to the nearest named places.
-const locateSegments = (segmentBerths, places) => {
-	const placeAt = segmentBerths.map(
-		(berths) => Object.keys(places).find((name) => berths.includes(places[name])) || null,
-	);
-	const locations = placeAt.map((name, i) => {
-		if (name) return name;
-		const before = placeAt.slice(0, i).filter(Boolean).pop();
-		const after = placeAt.slice(i + 1).find(Boolean);
-		if (before && after) return `Between ${before} and ${after}`;
-		if (after) return `South of ${after}`;
-		if (before) return `North of ${before}`;
-		return '';
-	});
-	return { placeAt, locations };
 };
 
 document.addEventListener('DOMContentLoaded', async () => {
-	const statusText = document.getElementById('status_text');
-	const setStatus = (state, text) => {
-		document.body.dataset.state = state;
-		statusText.textContent = text;
-	};
-
-	let layout;
-	try {
-		layout = await fetch('segments.json', { cache: 'no-cache' }).then((r) => r.json());
-	} catch (err) {
-		console.error('Could not load segments.json', err);
-		setStatus('error', 'Couldn’t load the track layout. Reload to try again.');
-		return;
-	}
-
-	// SEG00, SEG01, ... numbered in file order across all lines, as the backend does.
-	const idsByLine = {};
-	let segIndex = 0;
-	for (const [line, lineSegments] of Object.entries(layout)) {
-		idsByLine[line] = lineSegments.map(() => `SEG${String(segIndex++).padStart(2, '0')}`);
-	}
+	const loaded = await loadLayout();
+	if (!loaded) return;
+	const { layout, idsByLine } = loaded;
 
 	// --- Diagram ---
 	const segments = {}; // SEGxx -> { node, label, line, location, toHome }
@@ -261,16 +136,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 	const boardRows = document.getElementById('board_rows');
 	const boardClock = document.getElementById('board_clock');
 
-	// Where the train is from and going, when the backend knows (trains/info).
-	const service = (train) => (train.info?.to ? `${train.info.from} to ${train.info.to}` : '');
-
-	// "3 min late", "2 min early", "On time", or '' when no report has come in.
-	const running = (train) => {
-		const late = train.info?.late;
-		if (typeof late !== 'number') return '';
-		return late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : 'On time';
-	};
-
 	// The right-hand column for a train still on its way: its time past
 	// Desborough when known, as a departure board would give it, otherwise
 	// how many segments away it is.
@@ -306,11 +171,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 	const ORDINALS = ['1st', '2nd'];
 
-	const trainsSection = document.getElementById('trains');
-	const trainCount = document.getElementById('train_count');
-	const trainTable = document.getElementById('train_table');
-	const trainRows = document.getElementById('train_rows');
-
 	const renderTrains = () => {
 		const present = order
 			.filter((id) => occupied.has(id))
@@ -340,143 +200,43 @@ document.addEventListener('DOMContentLoaded', async () => {
 		);
 		homeSection.hidden = false;
 
-		const rows = present.map((train) => {
-			const row = el('tr');
-			const code = el('td', `${CLS.cell} ${CLS.headcode}`);
-			const swatch = el('span', CLS.swatch);
-			swatch.dataset.kind = train.kind;
-			code.append(swatch, train.headcode);
-			row.append(
-				code,
-				el('td', CLS.cell, train.type),
-				el('td', CLS.cell, service(train)),
-				el('td', CLS.cell, train.location),
-				el('td', CLS.cell, train.line),
-				el('td', CLS.cell, running(train)),
-			);
-			return row;
-		});
-
-		trainCount.textContent =
-			rows.length === 0 ? 'No trains on these lines right now'
-			: rows.length === 1 ? '1 train on these lines'
-			: `${rows.length} trains on these lines`;
-		trainRows.replaceChildren(...rows);
-		trainTable.hidden = rows.length === 0;
-		trainsSection.hidden = false;
+		renderTrainList(present);
 	};
 
-	// --- Status ---
-	let connected = false;
-	let everConnected = false;
-	let lastDataAt = 0;
+	// --- Live data ---
+	let seen = false; // a segments message has arrived, so the board can be drawn
+	const live = connect({
+		onSegments: (data) => {
+			for (const [id, value] of Object.entries(data)) {
+				const segment = segments[id];
+				if (!segment) continue;
 
-	const age = (ms) => {
-		const seconds = Math.round(ms / 1000);
-		return seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
-	};
-
-	const renderStatus = () => {
-		if (!connected) {
-			if (everConnected) setStatus('offline', 'Connection lost. Reconnecting.');
-			else setStatus('connecting', 'Connecting');
-			return;
-		}
-		if (!lastDataAt) {
-			setStatus('waiting', 'Connected. Waiting for the first update.');
-			return;
-		}
-		const sinceData = Date.now() - lastDataAt;
-		if (sinceData > STALE_AFTER_MS) {
-			setStatus('stale', `No update for ${age(sinceData)}. The tracker may have stopped.`);
-		} else {
-			setStatus('live', `Live. Updated ${new Date(lastDataAt).toLocaleTimeString('en-GB')}`);
-		}
-	};
-
-	// --- MQTT ---
-	const cfg = window.MQTT_CONFIG || {};
-	if (!cfg.host || !cfg.port) {
-		console.error('MQTT_CONFIG missing host/port');
-		setStatus('error', 'No MQTT broker is configured. Set MQTT_HOST in .env and restart the web server.');
-		return;
-	}
-
-	const mqtt_url = `${cfg.secure ? 'wss' : 'ws'}://${cfg.host}:${cfg.port}`;
-	const client = mqtt.connect(mqtt_url, {
-		keepalive: 60,
-		username: cfg.username,
-		password: cfg.password,
-		reconnectPeriod: 2000,
-	});
-
-	client.on('connect', () => {
-		connected = true;
-		everConnected = true;
-		// Backend publishes one retained topic per line: trains/segments/line_1 .. line_4
-		client.subscribe('trains/segments/+', { qos: 0 });
-		// Retained, keyed by headcode: origin, destination, booked time and lateness.
-		client.subscribe('trains/info', { qos: 0 });
-		renderStatus();
-	});
-
-	client.on('close', () => {
-		connected = false;
-		renderStatus();
-	});
-
-	client.on('error', (err) => console.error('MQTT error', err));
-
-	client.on('message', (topic, message) => {
-		let data;
-		try {
-			data = JSON.parse(message.toString());
-		} catch {
-			console.error('Invalid JSON:', message.toString());
-			return;
-		}
-
-		if (!data || typeof data !== 'object') return;
-
-		if (topic === 'trains/info') {
-			trainInfo = data;
-			if (lastDataAt) renderTrains();
-			return;
-		}
-
-		for (const [id, value] of Object.entries(data)) {
-			const segment = segments[id];
-			if (!segment) continue;
-
-			const trains = Array.isArray(value?.trains) ? value.trains : [];
-			if (trains.length > 0) {
-				const headcode = String(trains[0]);
-				occupied.set(id, headcode);
-				segment.node.classList.add('occupied');
-				segment.label.textContent = headcode;
-				segment.label.dataset.kind = trainClass(headcode).kind;
-			} else {
-				occupied.delete(id);
-				segment.node.classList.remove('occupied');
-				segment.label.textContent = '';
+				const headcode = headcodeIn(value);
+				if (headcode) {
+					occupied.set(id, headcode);
+					segment.node.classList.add('occupied');
+					segment.label.textContent = headcode;
+					segment.label.dataset.kind = trainClass(headcode).kind;
+				} else {
+					occupied.delete(id);
+					segment.node.classList.remove('occupied');
+					segment.label.textContent = '';
+				}
 			}
-		}
-
-		lastDataAt = Date.now();
-		renderTrains();
-		renderStatus();
+			seen = true;
+			renderTrains();
+		},
+		onInfo: (data) => {
+			trainInfo = data;
+			if (seen) renderTrains();
+		},
 	});
+	if (!live) return;
 
-	// Keeps the "no update for..." age and the board clock moving.
+	// Keeps the board clock moving.
 	const tick = () => {
-		renderStatus();
 		boardClock.textContent = new Date().toLocaleTimeString('en-GB');
 	};
 	tick();
 	setInterval(tick, 1000);
-
-	// Clean up on page exit
-	window.addEventListener('beforeunload', () => {
-		try { client.end(true); } catch { }
-	});
 });
