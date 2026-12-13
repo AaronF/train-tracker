@@ -335,7 +335,10 @@ class Listener(stomp.ConnectionListener):
                 self.info.on_messages(data)
             return
 
-        for action in extract_actions_from_td_batch(data):
+        actions = extract_actions_from_td_batch(data)
+        if actions and self.passings is not None:
+            self.passings.alive(ours=True)  # our areas are sending, heartbeats included
+        for action in actions:
             self.moves += 1
             renames: list[tuple[str, list[str], bool]] = []
             entered = to_segment(action, self.segments, lambda *r: renames.append(r))

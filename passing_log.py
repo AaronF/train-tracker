@@ -4,8 +4,10 @@ A train is counted at a place when it steps into the segment that holds that
 place on its line: Wellingborough and Kettering on all four lines, Desborough
 and Market Harborough on the fast pair, Corby on the slow pair.
 
-It also records each minute the TD feed was sending (the coverage table), so
-an outage reads as missing data rather than as a quiet spell.
+It also records each minute the TD feed was sending (the coverage table), and
+each 10-minute block our own TD areas sent anything, heartbeats included
+(area_coverage), so an outage of the whole feed or of just our areas reads as
+missing data rather than as a quiet spell.
 
 Rows are held in memory and saved to a SQLite file (data/passings.db) in one
 transaction every FLUSH_SECONDS (2 minutes), and when the backend stops: one
@@ -64,6 +66,9 @@ CREATE INDEX IF NOT EXISTS passings_ts ON passings (ts);
 CREATE TABLE IF NOT EXISTS coverage (
     minute INTEGER PRIMARY KEY     -- minutes since 1970, UTC, when TD frames arrived
 );
+CREATE TABLE IF NOT EXISTS area_coverage (
+    block INTEGER PRIMARY KEY      -- 10-minute blocks since 1970, UTC, when KG or WG sent anything
+);
 """
 
 COLUMNS = ["ts", "time", "date", "weekday", "hour", "headcode", "kind", "direction",
@@ -92,6 +97,10 @@ FLUSH_SECONDS = 2 * 60
 # 1H03 probably mistyped, renamed again after 95 seconds). Its row is held
 # this long so a second rename can drop it; one that outlives this is saved.
 HOLD_SECONDS = 3 * 60
+# Our TD areas' heartbeats come every minute or two (measured 13 Dec 2026:
+# WG 58-100 s apart, KG similar), too irregular to expect one every minute,
+# but a 10-minute block without one means their data stopped.
+AREA_BLOCK_SECONDS = 10 * 60
 # If saving keeps failing (missing mount, full disk), stop holding rows
 # beyond this many, about two weeks' worth, rather than grow without limit.
 MAX_PENDING = 20000
@@ -134,6 +143,8 @@ class PassingLog:
         self._pending: list[tuple[Any, ...]] = []
         self._minutes: set[int] = set()
         self._last_minute = -1
+        self._blocks: set[int] = set()
+        self._last_block = -1
         self._lock = threading.Lock()  # entered() runs on the STOMP thread, flush() on the main one
         self._next_flush = time.monotonic() + flush_seconds
 
@@ -184,14 +195,26 @@ class PassingLog:
                     logging.info("passing_dropped headcode=%s place=%s reason=renamed_in_place",
                                  headcode, self.watched[seg_id][0])
 
-    def alive(self, when: Optional[float] = None) -> None:
-        """Call for every TD frame: marks this minute as covered."""
-        minute = int((time.time() if when is None else when) // 60)
-        if minute == self._last_minute:  # called many times a second; skip the lock
+    def alive(self, when: Optional[float] = None, ours: bool = False) -> None:
+        """Call for every TD frame: marks this minute as covered.
+
+        ours: the frame carried a message from our own TD areas, which marks
+        its 10-minute block in area_coverage too. Each area sends a heartbeat
+        every minute or two even with no trains about, so a block with
+        nothing means our areas' data stopped while the rest of the feed ran.
+        """
+        t = time.time() if when is None else when
+        minute = int(t // 60)
+        block = int(t // AREA_BLOCK_SECONDS) if ours else self._last_block
+        if minute == self._last_minute and block == self._last_block:  # called many times a second; skip the lock
             return
-        self._last_minute = minute
         with self._lock:
-            self._minutes.add(minute)
+            if minute != self._last_minute:
+                self._minutes.add(minute)
+                self._last_minute = minute
+            if block != self._last_block:
+                self._blocks.add(block)
+                self._last_block = block
 
     def flush_if_due(self) -> None:
         if time.monotonic() >= self._next_flush:
@@ -214,7 +237,8 @@ class PassingLog:
             rows = [row for row in self._pending if not any(row is h for h in held)]
             self._pending = [row for row in self._pending if any(row is h for h in held)]
             minutes, self._minutes = self._minutes, set()
-        if not rows and not minutes:
+            blocks, self._blocks = self._blocks, set()
+        if not rows and not minutes and not blocks:
             return 0
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -223,6 +247,7 @@ class PassingLog:
                 with db:  # one transaction
                     db.executemany(f"INSERT INTO passings ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})", rows)
                     db.executemany("INSERT OR IGNORE INTO coverage (minute) VALUES (?)", [(m,) for m in sorted(minutes)])
+                    db.executemany("INSERT OR IGNORE INTO area_coverage (block) VALUES (?)", [(b,) for b in sorted(blocks)])
             finally:
                 db.close()
         except (OSError, sqlite3.Error) as exc:  # keep the map running; try again next time
@@ -230,6 +255,7 @@ class PassingLog:
             with self._lock:
                 self._pending = (rows + self._pending)[-MAX_PENDING:]
                 self._minutes |= minutes
+                self._blocks |= blocks
             return 0
         logging.info("passing_log_saved rows=%s minutes=%s", len(rows), len(minutes))
         return len(rows)

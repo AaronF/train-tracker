@@ -328,3 +328,55 @@ def test_calendar_marks_complete_and_partial_days(log):
         {"date": "2026-12-02", "trains": 2, "hours": 24, "complete": True},
         {"date": "2026-12-03", "trains": 1, "hours": 5, "complete": False},
     ]
+
+
+# --- our own TD areas going quiet ----------------------------------------
+
+def heartbeats(log, start, hours, every=120, skip=()):
+    """Our areas send something every `every` seconds, except in the 10-minute blocks listed in skip."""
+    for t in range(int(start), int(start) + hours * 3600, every):
+        if (t - int(start)) // passing_log.AREA_BLOCK_SECONDS not in skip:
+            log.alive(t, ours=True)
+
+
+def test_hour_our_areas_went_quiet_does_not_count(log):
+    # 12 Dec 2026: the feed ran all day, but our areas sent almost nothing.
+    start = at(2026, 12, 7, 8, 0)
+    cover(log, start, 3)
+    heartbeats(log, start, 3, skip={8})  # 09:20-09:30 silent
+    log.flush()
+    db = sqlite3.connect(log.path)
+    assert db.execute("SELECT COUNT(*) FROM area_coverage").fetchone() == (17,)
+    s = busy.load(log.path)
+    assert s["hours_covered"] == 2
+    assert s["cells"][0][9]["hours"] == 0
+
+
+def test_heartbeats_a_minute_or_two_apart_keep_quiet_nights(log):
+    start = at(2026, 12, 7, 2, 0)
+    cover(log, start, 2)
+    heartbeats(log, start, 2, every=100)  # WG's longest measured gap
+    log.flush()
+    assert busy.load(log.path)["hours_covered"] == 2
+
+
+def test_hours_before_area_coverage_began_use_the_feed_alone(log):
+    cover(log, at(2026, 12, 7, 8, 0), 3)
+    heartbeats(log, at(2026, 12, 7, 9, 30), 2)  # recording starts mid-way through 09:00
+    log.flush()
+    assert busy.load(log.path)["hours_covered"] == 3
+
+
+def test_a_heartbeat_frame_from_our_area_marks_the_block(segments, log):
+    listener = wt.Listener(conn=None, destination="", segments=segments, passings=log)
+
+    def send(area):
+        class Frame:
+            headers = {}
+            body = json.dumps([{"CT_MSG": {"area_id": area, "report_time": "1335", "time": "1"}}])
+        listener.on_message(Frame())
+        log.flush()
+        return sqlite3.connect(log.path).execute("SELECT COUNT(*) FROM area_coverage").fetchone()[0]
+
+    assert send("SX") == 0  # another area: the feed is up, but that says nothing about ours
+    assert send("KG") == 1

@@ -6,8 +6,9 @@
     python3 busy.py path/to/passings.db   # a copy from the server
     python3 busy.py --freight             # freight only (or --passenger)
 
-Only hours the TD feed was up for (nearly) all of count, so an outage reads
-as missing data, not a quiet spell. Each weekday-and-hour figure is the
+Only hours the TD feed was up for (nearly) all of, with our own TD areas
+heard from in every 10 minutes, count, so an outage reads as missing data,
+not a quiet spell. Each weekday-and-hour figure is the
 average over the hours of that kind we have. The web page's /api/busy serves
 the same summary.
 """
@@ -20,7 +21,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional
 
-from passing_log import HOME, KINDS, PLACE_ORDER
+from passing_log import AREA_BLOCK_SECONDS, HOME, KINDS, PLACE_ORDER
 from train_info import LONDON
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -44,6 +45,23 @@ def _open(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
 
 
+def _our_areas_sent(db: sqlite3.Connection, covered: set[int]) -> set[int]:
+    """Drop hours when the feed ran but our TD areas went quiet in any 10-minute block.
+
+    Hours from before area_coverage was recorded keep the feed-only check.
+    """
+    try:
+        blocks = {b for (b,) in db.execute("SELECT block FROM area_coverage")}
+    except sqlite3.OperationalError:  # a file from before it was added
+        return covered
+    if not blocks:
+        return covered
+    per_hour = 3600 // AREA_BLOCK_SECONDS
+    since = -(-min(blocks) // per_hour)  # the first hour recorded from its start
+    return {h for h in covered
+            if h < since or all(h * per_hour + i in blocks for i in range(per_hour))}
+
+
 def read_hours(path: Path, kinds: list[str], place: str = HOME) -> tuple[set[int], dict[int, int]]:
     """(UTC hours since 1970 the feed covered, trains of these kinds at this place in each UTC hour)."""
     if not path.exists():
@@ -55,6 +73,7 @@ def read_hours(path: Path, kinds: list[str], place: str = HOME) -> tuple[set[int
                 "SELECT minute / 60 FROM coverage GROUP BY minute / 60 HAVING COUNT(*) >= ?", (COVERED_MINUTES,))}
         except sqlite3.OperationalError:  # no coverage table yet
             return set(), {}
+        covered = _our_areas_sent(db, covered)
         marks = ",".join("?" * len(kinds))
         if "place" in {row[1] for row in db.execute("PRAGMA table_info(passings)")}:
             where, args = f"kind IN ({marks}) AND place = ?", [*kinds, place]
