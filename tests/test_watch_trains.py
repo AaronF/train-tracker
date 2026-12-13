@@ -237,3 +237,36 @@ def test_kettering_x096_is_on_the_map(segments):
     wt.to_segment({"descr": "6Z76", "from": "0071", "to": "0070"}, segments)
     wt.to_segment({"descr": "6Z76", "from": "0070", "to": "X096"}, segments)
     assert trains_at(segments, "X096") == ["6Z76"]
+
+
+# --- stale descriptions ---------------------------------------------------
+
+def test_train_that_never_moves_is_dropped_after_an_hour(segments, caplog):
+    # 12-13 Dec 2026: descriptions left in Down Fast berths through an
+    # engineering closure stayed on the map for over a day.
+    wt.LAST_MOVED.clear()
+    wt.to_segment({"descr": "1F57", "area_id": "KG", "to": "0021"}, segments)
+    start = wt.LAST_MOVED["1F57"]
+    assert wt.drop_stale(segments, now=start + 3599) == []
+    with caplog.at_level("INFO"):
+        assert wt.drop_stale(segments, now=start + 3601) == ["1F57"]
+    assert trains_at(segments, "0021") == []
+    assert "train_stale" in caplog.text and "train=1F57" in caplog.text
+    assert "1F57" not in wt.LAST_MOVED
+
+
+def test_a_step_resets_the_clock(segments):
+    wt.LAST_MOVED.clear()
+    wt.to_segment({"descr": "1D93", "to": "0021"}, segments)
+    wt.LAST_MOVED["1D93"] -= 3000
+    wt.to_segment({"descr": "1D93", "from": "0021", "to": "0023"}, segments)
+    assert wt.drop_stale(segments, now=wt.LAST_MOVED["1D93"] + 1000) == []
+    assert trains_at(segments, "0023") == ["1D93"]
+
+
+def test_dropped_train_comes_back_when_it_moves(segments):
+    wt.LAST_MOVED.clear()
+    wt.to_segment({"descr": "6M92", "to": "0021"}, segments)
+    wt.drop_stale(segments, now=wt.LAST_MOVED["6M92"] + 3601)
+    wt.to_segment({"descr": "6M92", "from": "0021", "to": "0023"}, segments)
+    assert trains_at(segments, "0023") == ["6M92"]

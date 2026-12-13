@@ -112,6 +112,33 @@ OFF_MAP_FORGET_SECONDS = 3600
 OFF_MAP_LOG_MIN_GAP_SECONDS = PUBLISH_INTERVAL_SECONDS
 
 
+# A train that hasn't stepped for this long comes off the map. During
+# engineering work signallers can leave descriptions in berths for a day or
+# more (12-13 Dec 2026: six on the Down Fast north of Kettering, cleared only
+# when 1D93 drove through them). Trains turning round at Corby or stabled at
+# Kettering sit for 20-30 minutes, so they stay. A dropped train that does
+# move later comes straight back with its next step.
+STALE_SECONDS = int(os.getenv("STALE_SECONDS", "3600"))
+LAST_MOVED: dict[str, float] = {}  # headcode -> when the TD last stepped or interposed it
+
+
+def drop_stale(segments: dict[str, Any], now: "float | None" = None, max_age: float = STALE_SECONDS) -> list[str]:
+    """Take trains that haven't moved for max_age seconds off the map. Returns their headcodes."""
+    now = time.time() if now is None else now
+    dropped = []
+    for seg_id, seg in segments.items():
+        for train in list(seg["trains"]):
+            moved = LAST_MOVED.setdefault(train, now)
+            if now - moved > max_age:
+                seg["trains"].remove(train)
+                dropped.append(train)
+                logging.info("train_stale seg=%s train=%s idle=%ss", seg_id, train, round(now - moved))
+    on_map = {t for seg in segments.values() for t in seg["trains"]}
+    for train in [t for t in LAST_MOVED if t not in on_map]:
+        del LAST_MOVED[train]
+    return dropped
+
+
 def _is_line_end(segments: dict[str, Any], seg_id: str) -> bool:
     line = segments[seg_id]["name"]
     ids = [sid for sid, seg in segments.items() if seg["name"] == line]
@@ -152,6 +179,7 @@ def to_segment(action: dict[str, Any], segments: dict[str, Any], on_replaced: An
         return None
 
     if "to" in action:
+        LAST_MOVED[train] = time.time()
         signal = action["to"]
         current_segment = next(
             ((name, seg) for name, seg in segments.items() if train in seg["trains"]),
@@ -459,6 +487,8 @@ def main() -> None:
             if time.time() >= next_status_at:
                 log_status(stomp_conn, mqtt_client, listener)
                 next_status_at = time.time() + STATUS_INTERVAL_SECONDS
+
+            drop_stale(SEGMENTS)
 
             if PRINT_SEGMENTS:
                 print("\n//// TRAINS ////", datetime.datetime.now().strftime("%H:%M:%S"))
