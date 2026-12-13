@@ -11,7 +11,8 @@ This project has 2 runtime parts:
 
 2. `app.py` (web server)
 - Serves the UI from `web/` on port `1857`
-- `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines
+- `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines as a track diagram
+- `web/map.html` + `web/assets/dist/js/map.js` show the same trains on a map (see [Map](#map))
 
 `train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, booked time past Desborough and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
 
@@ -97,12 +98,12 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 ## Busy times
 
-`watch_trains.py` records every train at each named place on the map in a SQLite file, `data/passings.db`: Wellingborough and Kettering (all four lines), Desborough and Market Harborough (fast lines) and Corby (slow lines). Each row has the place, line, time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination and lateness when `train_info.py` knows them, plus the booked time at Desborough. A train crossing between lines at a place counts once. A train that turns round in a platform under a new headcode counts as an arrival and a departure, but a headcode that only exists between two renames in place (1Y03 → 1H03 → 1H10 at Kettering) is dropped, so a signaller's correction isn't counted as a train. The places and their berths are in `passing_log.py` and must match `places` in `web/assets/src/js/main.js` (a test checks). It also records each minute the TD feed was sending (the `coverage` table) and each 10-minute block our own TD areas sent anything, heartbeats included (`area_coverage`), so the figures count only hours the tracker saw in full and an outage, of the whole feed or just our areas, doesn't read as a quiet spell.
+`watch_trains.py` records every train at each named place on the map in a SQLite file, `data/passings.db`: Wellingborough and Kettering (all four lines), Desborough and Market Harborough (fast lines) and Corby (slow lines). Each row has the place, line, time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination and lateness when `train_info.py` knows them, plus the booked time at Desborough. A train crossing between lines at a place counts once. A train that turns round in a platform under a new headcode counts as an arrival and a departure, but a headcode that only exists between two renames in place (1Y03 → 1H03 → 1H10 at Kettering) is dropped, so a signaller's correction isn't counted as a train. The places and their berths are in `passing_log.py` and must match `places` in `web/assets/src/js/lib/tracker.js` (a test checks). It also records each minute the TD feed was sending (the `coverage` table) and each 10-minute block our own TD areas sent anything, heartbeats included (`area_coverage`), so the figures count only hours the tracker saw in full and an outage, of the whole feed or just our areas, doesn't read as a quiet spell.
 
 - Rows are held in memory and saved in one batch every 2 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops (including Unraid restarts and updates), to keep writes to the cache SSD down. A crash, power cut or `docker kill` loses at most the unsaved batch. A row from a rename in place is held up to 3 minutes before it is saved, in case it is renamed again.
 - `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
 
-The web server shows the figures at `http://localhost:1857/busy` (linked from the map): a weekday × hour heatmap, trains a day, a calendar of trains each day over the last year (days with less than 22 hours recorded are hatched) and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
+The web server shows the figures at `http://localhost:1857/busy` (linked from the header): a weekday × hour heatmap, trains a day, a calendar of trains each day over the last year (days with less than 22 hours recorded are hatched) and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
 
 ```bash
 python3 busy.py                      # Desborough: trains a day per weekday, and a weekday x hour grid
@@ -116,6 +117,15 @@ For anything else, query the tables directly (DB Browser for SQLite, `sqlite3`, 
 ```sql
 SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hour;
 ```
+
+## Map
+
+`http://localhost:1857/map` (linked from the header) draws the same trains over an OpenStreetMap background. Click a train for its service, operator and lateness.
+
+- A train is only known to the signal section it is in, so each segment has one spot on the line. The named places sit where they really are; the segments between two places are spaced evenly between them. A train can be a mile or so from its marker.
+- From Wellingborough to the junction for Corby all four tracks run together, so fast-line trains are drawn west of the line and slow-line trains east of it.
+- `web/map_route.json` holds where the lines and places are. It is built from OpenStreetMap by `tools/make_map_route.py` (instructions at the top of the script) and only needs rebuilding if the tracked area grows. New segments in `web/segments.json` are placed automatically.
+- The background comes from `tile.openstreetmap.org`, so the browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/map.js`.
 
 ## Tests
 

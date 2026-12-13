@@ -48,7 +48,7 @@ def desborough(log, direction="down"):
 
 def test_places_match_the_map():
     # The UI's ROUTES name the berth each line passes each place in.
-    js = (Path(__file__).resolve().parent.parent / "web" / "assets" / "src" / "js" / "main.js").read_text()
+    js = (Path(__file__).resolve().parent.parent / "web" / "assets" / "src" / "js" / "lib" / "tracker.js").read_text()
     ui = {}
     for line, places in re.findall(r"line: '(line_\d)'.*?places: \{([^}]*)\}", js, re.S):
         ui[line] = dict(re.findall(r"'?([A-Za-z][A-Za-z ]*?)'?: '(\w+)'", places))

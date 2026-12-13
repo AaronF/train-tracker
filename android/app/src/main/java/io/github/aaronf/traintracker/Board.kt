@@ -26,7 +26,7 @@ data class BoardRow(
 	val passing: Boolean = false,
 )
 
-// The tracks that pass Desborough, from ROUTES in main.js: the line's name,
+// The tracks that pass Desborough, from ROUTES in lib/tracker.js: the line's name,
 // whether it runs northbound (segments.json lists every line from its southern
 // end), and the signal berth that holds Desborough.
 private class Track(val name: String, val northbound: Boolean, val homeBerth: String)

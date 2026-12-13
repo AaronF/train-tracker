@@ -32,8 +32,8 @@ def test_no_signal_in_two_segments(segments):
 
 def test_every_line_is_drawn_by_the_ui():
     # The UI names each line either as a container id in index.html or in the
-    # JS that builds the diagram; a line it never mentions would go undrawn.
-    ui = (ROOT / "web" / "index.html").read_text() + (ROOT / "web" / "assets" / "src" / "js" / "main.js").read_text()
+    # JS that lays out the lines; a line it never mentions would go undrawn.
+    ui = (ROOT / "web" / "index.html").read_text() + (ROOT / "web" / "assets" / "src" / "js" / "lib" / "tracker.js").read_text()
     missing = [line for line in segment_maker.load_lines() if not re.search(rf"['\"]{line}['\"]", ui)]
     assert missing == []
 

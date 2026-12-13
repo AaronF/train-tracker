@@ -37,6 +37,11 @@ def index():
 	return send_from_directory(WEB_DIR, "index.html")
 
 
+@app.route("/map")
+def map_page():
+	return send_from_directory(WEB_DIR, "map.html")
+
+
 @app.route("/busy")
 def busy_page():
 	return send_from_directory(WEB_DIR, "busy.html")
