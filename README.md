@@ -14,7 +14,7 @@ This project has 2 runtime parts:
 - `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines as a track diagram
 - `web/map.html` + `web/assets/dist/js/map.js` show the same trains on a map (see [Map](#map))
 
-`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, booked time past Desborough and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
+`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, stops, booked time past Desborough and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
 
 ## Setup
 
@@ -120,10 +120,11 @@ SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hou
 
 ## Map
 
-`http://localhost:1857/map` (linked from the header) draws the same trains over an OpenStreetMap background. Click a train for its service, operator and lateness.
+`http://localhost:1857/map` (linked from the header) draws the same trains over a grey OpenStreetMap background. Click a train to see, beside the map, its service, operator, lateness and where it calls, with the stops it has passed greyed out.
 
 - A train is only known to the signal section it is in, so each segment has one spot on the line. The named places sit where they really are; the segments between two places are spaced evenly between them. A train can be a mile or so from its marker.
 - From Wellingborough to the junction for Corby all four tracks run together, so fast-line trains are drawn west of the line and slow-line trains east of it.
+- The stops come from the train's schedule (`train_info.py`) and are published with the rest of `trains/info`. Which ones it has passed is worked out from where it is on the map, not from the clock: `mark_stops` in `watch_trains.py`.
 - `web/map_route.json` holds where the lines and places are. It is built from OpenStreetMap by `tools/make_map_route.py` (instructions at the top of the script) and only needs rebuilding if the tracked area grows. New segments in `web/segments.json` are placed automatically.
 - The background comes from `tile.openstreetmap.org`, so the browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/map.js`.
 

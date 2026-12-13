@@ -424,11 +424,12 @@
 }
 
 /* The background map is there for bearings; colour on it means a train. So
-   it is washed out, and turned dark with the rest of the page. */
-.leaflet-tile-pane { filter: grayscale(0.8) contrast(0.9); }
+   it is drawn in soft greys: pale by day, and a mid slate (not black) when
+   the page is dark, so the roads and town names can still be read. */
+.leaflet-tile-pane { filter: grayscale(1) contrast(0.75) brightness(1.08); }
 
 @media (prefers-color-scheme: dark) {
-	.leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(0.7) brightness(0.9) contrast(0.85); }
+	.leaflet-tile-pane { filter: grayscale(1) invert(0.86) contrast(0.8); }
 }
 
 .leaflet-bar a,
@@ -443,22 +444,6 @@
 	color: var(--muted);
 
 	& a { color: inherit; }
-}
-
-/* The hairline keeps a dark popup apart from the dark map. */
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip {
-	background: var(--panel);
-	box-shadow: 0 3px 14px rgb(0 0 0 / 0.4), 0 0 0 1px var(--rule);
-	color: var(--ink);
-}
-
-.leaflet-popup-content {
-	margin: 0.625rem 0.875rem;
-	font-size: 0.875rem;
-	line-height: 1.4;
-
-	& p { margin: 0; }
 }
 
 /* The tracked lines: a pale bed under the rail lifts them off the map. */
@@ -494,7 +479,9 @@
 .map-train-icon {
 	filter: drop-shadow(0 0 1px var(--panel)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.45));
 
-	&:focus-visible {
+	/* Focused, or the train whose stops are shown beside the map. */
+	&:focus-visible,
+	&.picked {
 		outline: none;
 		filter: drop-shadow(0 0 2px var(--ink)) drop-shadow(0 0 2px var(--ink));
 	}
@@ -568,5 +555,64 @@ body:not([data-state="live"]) .map-train-mark { opacity: 0.4; }
 		width: 48px;
 		padding-left: var(--point);
 		clip-path: polygon(var(--point) 0, 100% 0, 100% 100%, var(--point) 100%, 0 50%);
+	}
+}
+
+/* Where the picked train calls: a line of stops down the panel, the ones it
+   has passed greyed, and the train itself in its type colour. */
+.stops {
+	margin-top: 1rem;
+	font-size: 0.9375rem;
+
+	& li {
+		position: relative;
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.3125rem 0 0.3125rem 1.5rem;
+	}
+
+	/* The stop. */
+	& li::before {
+		content: "";
+		position: absolute;
+		top: 0.625rem;
+		left: 0.125rem;
+		z-index: 1;
+		width: 0.6875rem;
+		height: 0.6875rem;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--panel);
+	}
+
+	/* The line on to the next one. */
+	& li:not(:last-child)::after {
+		content: "";
+		position: absolute;
+		top: 1.125rem;
+		bottom: -0.75rem;
+		left: calc(0.125rem + 0.34375rem - 1px);
+		width: 2px;
+		background: var(--rule);
+	}
+
+	& [data-state="passed"] {
+		color: var(--muted);
+
+		&::before {
+			border-color: var(--platform);
+			background: var(--platform);
+		}
+	}
+
+	& [data-state="now"] {
+		font-weight: 700;
+
+		&::before {
+			border-color: var(--kind, var(--kind-other));
+			background: var(--kind, var(--kind-other));
+			box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind, var(--kind-other)) 30%, transparent);
+		}
 	}
 }

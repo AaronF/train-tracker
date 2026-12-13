@@ -15,12 +15,14 @@ def tiploc(code, stanox, name):
 
 
 def schedule(uid, headcode, stops, stp="P", start="2026-01-05", end="2026-12-11", days="1111100", atoc="EM"):
-    """stops: (tiploc, kind, time) with kind 'dep', 'pass' or 'arr'."""
+    """stops: (tiploc, kind, time[, public time]) with kind 'dep', 'pass' or 'arr'."""
     locations = []
-    for i, (code, kind, when) in enumerate(stops):
+    for i, (code, kind, when, *public) in enumerate(stops):
         loc = {"tiploc_code": code, "location_type": "LO" if i == 0 else "LT" if i == len(stops) - 1 else "LI",
-               "arrival": None, "departure": None, "pass": None}
+               "arrival": None, "departure": None, "pass": None, "public_arrival": None, "public_departure": None}
         loc[{"dep": "departure", "pass": "pass", "arr": "arrival"}[kind]] = when
+        if public:
+            loc["public_arrival" if kind == "arr" else "public_departure"] = public[0]
         locations.append(loc)
     rec = {"CIF_train_uid": uid, "CIF_stp_indicator": stp, "transaction_type": "Create", "atoc_code": atoc,
            "schedule_start_date": start, "schedule_end_date": end, "schedule_days_runs": days,
@@ -204,3 +206,92 @@ def test_listener_routes_movements_and_td_frames_apart():
     assert listener.frames == 1  # only the TD frame counts towards the status line
     assert info.messages == 1
     assert wt.build_info_payload(segments, info)["1D53"]["late"] == 3
+
+
+# --- stops ----------------------------------------------------------------
+
+LUTON = tiploc("LUTON", "62011", "LUTON")
+TO_CORBY = [("STPX", "dep", "2212", "2212"), ("LUTON", "dep", "2238H", "2238"), ("WLNGBRO", "dep", "2306", "2306"),
+            ("KETR", "dep", "2314H", "2314"), ("KETRGNJ", "pass", "2318"), ("CORBY", "arr", "2324", "2324")]
+WELLINGBOROUGH = tiploc("WLNGBRO", "61100", "WELLINGBOROUGH")
+
+
+def corby_train():
+    return ti.TrainInfo(store_from(LUTON, WELLINGBOROUGH, schedule("C30003", "1Y49", TO_CORBY)))
+
+
+def test_stops_say_which_side_of_our_area_they_are():
+    assert corby_train().stops("1Y49", at("23:00")) == [
+        {"name": "London St Pancras", "time": "22:12", "where": "before"},
+        {"name": "Luton", "time": "22:38", "where": "before"},
+        {"name": "Wellingborough", "time": "23:06", "where": "Wellingborough"},
+        {"name": "Kettering", "time": "23:14", "where": "Kettering"},
+        {"name": "Corby", "time": "23:24", "where": "Corby"},
+    ]
+    assert corby_train().stops("9X99", at("23:00")) == []
+
+
+def test_stops_nobody_can_use_are_left_out_of_a_passenger_train():
+    # Booked to stand at Luton with no public time: a crew change, say.
+    stops = [("STPX", "dep", "1632", "1632"), ("LUTON", "dep", "1700"), ("KETR", "dep", "1721H", "1721"), ("NTNG", "arr", "1815", "1815")]
+    info = ti.TrainInfo(store_from(LUTON, schedule("C10001", "1D53", stops)))
+    assert [s["name"] for s in info.stops("1D53", at("17:10"))] == ["London St Pancras", "Kettering", "Nottingham"]
+
+
+def test_freight_keeps_every_booked_stop():
+    # No public times at all, so the working times are used.
+    stops = [("NTNG", "dep", "1500"), ("MRKTHRB", "pass", "1630"), ("KETR", "dep", "1650"), ("STPX", "arr", "1900")]
+    info = ti.TrainInfo(store_from(schedule("F10001", "6M41", stops, atoc="ZZ")))
+    assert info.stops("6M41", at("16:30")) == [
+        {"name": "Nottingham", "time": "15:00", "where": "before"},
+        {"name": "Kettering", "time": "16:50", "where": "Kettering"},
+        {"name": "London St Pancras", "time": "19:00", "where": "after"},
+    ]
+
+
+def marked(stops):
+    return [(s["name"], "passed" if s.get("passed") else "here" if s.get("here") else "") for s in stops]
+
+
+def stops_when_in(berth, headcode="1Y49", info=None, when="23:00"):
+    """The marked stops published for a train sitting in a signal berth."""
+    segments = wt.segment_maker.make_segments()
+    wt.to_segment({"descr": headcode, "to": berth}, segments)
+    info = info or corby_train()
+    info.describe = lambda code, now=None, describe=info.describe: describe(code, at(when))
+    info.stops = lambda code, now=None, stops=info.stops: stops(code, at(when))
+    return marked(wt.build_info_payload(segments, info)[headcode]["stops"])
+
+
+def test_a_train_short_of_our_stations_has_only_passed_the_stops_before_the_area():
+    # 0021: the first segment of the down fast, south of Wellingborough.
+    assert stops_when_in("0021") == [
+        ("London St Pancras", "passed"), ("Luton", "passed"), ("Wellingborough", ""), ("Kettering", ""), ("Corby", "")]
+
+
+def test_a_train_in_a_station_is_here():
+    assert stops_when_in("0053") == [  # Kettering, down fast
+        ("London St Pancras", "passed"), ("Luton", "passed"), ("Wellingborough", "passed"), ("Kettering", "here"), ("Corby", "")]
+
+
+def test_a_station_on_the_other_pair_of_lines_is_ahead_of_a_down_train():
+    # Still on the down fast north of Wellingborough: Corby is only on the slow lines.
+    assert stops_when_in("0042")[-2:] == [("Kettering", ""), ("Corby", "")]
+    # On the down slow past Kettering, with Corby still to come.
+    assert stops_when_in("3951")[-3:] == [("Wellingborough", "passed"), ("Kettering", "passed"), ("Corby", "")]
+
+
+def test_an_up_train_counts_the_other_way():
+    from_corby = [("CORBY", "dep", "0700", "0700"), ("KETR", "dep", "0710", "0710"), ("WLNGBRO", "dep", "0718", "0718"), ("STPX", "arr", "0815", "0815")]
+    info = ti.TrainInfo(store_from(WELLINGBOROUGH, schedule("C40004", "1P10", from_corby)))
+    # 0044: up fast between Kettering and Wellingborough.
+    assert stops_when_in("0044", "1P10", info, "07:12") == [
+        ("Corby", "passed"), ("Kettering", "passed"), ("Wellingborough", ""), ("London St Pancras", "")]
+
+
+def test_a_train_with_no_schedule_has_no_stops():
+    info = ti.TrainInfo(store_from())
+    info.on_messages([movement("870Z01MX30", "59421", 7, "LATE")], now=at("12:00").timestamp())
+    segments = wt.segment_maker.make_segments()
+    wt.to_segment({"descr": "0Z01", "to": "0021"}, segments)
+    assert "stops" not in wt.build_info_payload(segments, info).get("0Z01", {})

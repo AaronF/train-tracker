@@ -429,14 +429,64 @@ def publish_snapshot(client: mqtt.Client, segments: dict[str, Any]) -> None:
         client.publish(topic, json.dumps(payload), qos=0, retain=True)
 
 
+def mark_stops(stops: list[dict[str, Any]], line: str, index: int, places: dict[str, int]) -> list[dict[str, Any]]:
+    """A train's stops, each marked `passed` or `here` from where it is on the map.
+
+    The train is in segment `index` of `line`; `places` gives the segment of
+    each station on that line. A train on the map is past every stop before
+    our area and short of every stop after it. In between, the map says.
+    """
+    down = passing_log.DIRECTIONS.get(line) == "down"  # down trains run up the segment numbers
+    marks: list[Any] = []
+    for stop in stops:
+        where = stop.get("where")
+        if where in ("before", "after"):
+            marks.append(where == "before")
+        elif where in places:
+            at = places[where]
+            marks.append("here" if at == index else (index > at if down else index < at))
+        elif where:
+            # A station on the other pair of lines. The pairs part north of
+            # Kettering, so it is still ahead of a down train and behind an up one.
+            marks.append(not down)
+        else:
+            marks.append(None)  # a stop in our area that isn't on the map
+
+    # Stops are in running order: everything up to the last one passed is passed.
+    last_passed = max((i for i, mark in enumerate(marks) if mark is True), default=-1)
+    marked = []
+    for i, (stop, mark) in enumerate(zip(stops, marks)):
+        item = {"name": stop["name"], "time": stop["time"]}
+        if i <= last_passed:
+            item["passed"] = True
+        elif mark == "here":
+            item["here"] = True
+        marked.append(item)
+    return marked
+
+
 def build_info_payload(segments: dict[str, Any], info: "train_info.TrainInfo") -> dict[str, Any]:
     """What we know about each train on the map, keyed by headcode."""
+    # Where each segment is along its line, and where the stations are.
+    index: dict[str, int] = {}
+    places: dict[str, dict[str, int]] = {}
+    for seg_id, seg in segments.items():
+        line = seg["name"]
+        index[seg_id] = sum(1 for other in index if segments[other]["name"] == line)
+        for place, berth in passing_log.PLACES.get(line, {}).items():
+            if berth in seg["signals"]:
+                places.setdefault(line, {})[place] = index[seg_id]
+
     payload: dict[str, Any] = {}
-    for seg in segments.values():
+    for seg_id, seg in segments.items():
         for headcode in seg["trains"]:
             described = info.describe(headcode)
-            if described:
-                payload[headcode] = described
+            if not described:
+                continue
+            stops = info.stops(headcode)
+            if stops:
+                described["stops"] = mark_stops(stops, seg["name"], index[seg_id], places.get(seg["name"], {}))
+            payload[headcode] = described
     return payload
 
 
