@@ -30,7 +30,12 @@
 		<section class="pt-6 pb-5">
 			<!-- Drawn by map.js. The table below carries the same information for
 			     screen readers. -->
-			<div class="isolate h-[70dvh] min-h-88 rounded-md border border-rule" id="map"></div>
+			<div class="grid gap-4 wide:grid-cols-[minmax(0,1fr)_20rem]">
+				<div class="isolate h-[70dvh] min-h-88 rounded-md border border-rule" id="map"></div>
+				<!-- The train clicked on the map: filled in by map.js. With nothing
+				     picked it is only a hint, which a narrow screen does without. -->
+				<aside class="rounded-md border border-rule p-4 max-wide:data-empty:hidden wide:h-[70dvh] wide:min-h-88 wide:overflow-y-auto" id="detail" aria-live="polite" data-empty></aside>
+			</div>
 			<div class="mt-3 flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
 				<p class="max-w-176 text-sm text-muted">A train is drawn in the signal section it is in, not at its exact spot, so it can be a mile or so out. From Wellingborough to the junction for Corby, north of Kettering, trains on the fast lines are drawn west of the track and trains on the slow lines east of it.</p>
 				<button type="button" class="rounded-md border border-rule px-3 py-1 text-[0.9375rem] text-muted hover:text-ink" id="show_all">Show the whole line</button>

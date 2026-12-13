@@ -49,6 +49,15 @@ AREA_STANOX = frozenset({
     "60011",  # Corby
 })
 
+# The stations among them, named as the map names them (passing_log.PLACES).
+# A stop at one of these can be checked against where the train is on the map.
+AREA_PLACES = {
+    "61100": "Wellingborough",
+    "61009": "Kettering",
+    "59401": "Market Harborough",
+    "60011": "Corby",
+}
+
 # Schedules give no time at Desborough: trains are booked at Kettering North
 # Junction (or Kettering) and then Market Harborough. The Desborough time is
 # estimated between those by distance, in miles from London St Pancras.
@@ -78,6 +87,10 @@ def parse_wtt_time(value: Optional[str]) -> Optional[int]:
     if not value or len(value) < 4 or not value[:4].isdigit():
         return None
     return int(value[:2]) * 60 + int(value[2:4])
+
+
+def clock(minutes: Optional[int]) -> str:
+    return "" if minutes is None else f"{minutes // 60:02}:{minutes % 60:02}"
 
 
 def tidy_name(raw: str) -> str:
@@ -126,11 +139,12 @@ class Schedule:
     """One timetabled train, as much of it as the board needs."""
 
     __slots__ = ("uid", "stp", "start", "end", "days", "headcode", "atoc", "origin", "destination",
-                 "departs", "area_minutes", "home_minutes")
+                 "departs", "area_minutes", "home_minutes", "stops")
 
     def __init__(self, uid: str, stp: str, start: dt.date, end: dt.date, days: str, headcode: str = "",
                  atoc: str = "", origin: str = "", destination: str = "", departs: Optional[int] = None,
-                 area_minutes: Optional[int] = None, home_minutes: Optional[int] = None):
+                 area_minutes: Optional[int] = None, home_minutes: Optional[int] = None,
+                 stops: tuple[tuple[str, Optional[int], str], ...] = ()):
         self.uid = uid
         self.stp = stp  # C cancelled, N short-term new, O overlay, P permanent
         self.start = start
@@ -143,6 +157,10 @@ class Schedule:
         self.departs = departs  # minutes after midnight at the origin
         self.area_minutes = area_minutes  # first booked time in our area
         self.home_minutes = home_minutes  # booked (estimated) time past Desborough
+        # Where it calls, in order: (name, minutes after midnight, where). `where`
+        # is "before" or "after" our area, the place's name on the map for a
+        # station in it, or "" for anywhere else in it.
+        self.stops = stops
 
     def runs_on(self, day: dt.date) -> bool:
         return self.start <= day <= self.end and self.days[day.weekday()] == "1"
@@ -240,10 +258,12 @@ class ScheduleStore:
 
         area_minutes = None
         timed: dict[str, tuple[int, dict[str, Any]]] = {}
+        in_area = []  # positions in the schedule of our timing points
         for position, loc in enumerate(locations):
             stanox = area.get(loc.get("tiploc_code"))
             if stanox is None:
                 continue
+            in_area.append(position)
             if area_minutes is None:
                 area_minutes = parse_wtt_time(loc.get("pass") or loc.get("departure") or loc.get("arrival"))
             timed.setdefault(stanox, (position, loc))
@@ -265,7 +285,38 @@ class ScheduleStore:
             departs=parse_wtt_time(first.get("departure")),
             area_minutes=area_minutes,
             home_minutes=home_minutes,
+            stops=self._stops(locations, names, area, in_area[0], in_area[-1]),
         )
+
+    @staticmethod
+    def _stops(locations: list[dict[str, Any]], names: dict[str, str], area: dict[str, str],
+               first_in_area: int, last_in_area: int) -> tuple[tuple[str, Optional[int], str], ...]:
+        """Where the train calls, with the time a passenger would be given.
+
+        A passenger train's timetable also has stops nobody can use (to change
+        crew, or wait for a path). Those have no public time and are left out.
+        Freight has no public times at all, so every booked stop is kept.
+        """
+        advertised = bool(locations[0].get("public_departure"))
+        stops = []
+        for position, loc in enumerate(locations):
+            ends = position in (0, len(locations) - 1)
+            public = loc.get("public_departure") or loc.get("public_arrival")
+            if not ends and (loc.get("pass") or (advertised and not public)):
+                continue
+            if position == len(locations) - 1:
+                when = loc.get("public_arrival") or loc.get("arrival")
+            else:
+                when = loc.get("public_departure") or loc.get("departure") or loc.get("public_arrival") or loc.get("arrival")
+            code = loc.get("tiploc_code") or ""
+            if position < first_in_area:
+                where = "before"
+            elif position > last_in_area:
+                where = "after"
+            else:
+                where = AREA_PLACES.get(area.get(code, ""), "")
+            stops.append((names.get(code, code), parse_wtt_time(when), where))
+        return tuple(stops)
 
     def _add(self, schedule: Schedule) -> None:
         self.by_uid.setdefault(schedule.uid, []).append(schedule)
@@ -371,10 +422,7 @@ class TrainInfo:
         """What we know about the train showing this headcode, for the UI."""
         now = now or dt.datetime.now(tz=LONDON)
         with self._lock:
-            delay = self._delays.get(headcode)
-            if delay and now.timestamp() - delay[2] > DELAY_MAX_AGE_SECONDS:
-                delay = None
-            match = self._match(headcode, now, delay[1] if delay else None)
+            match, delay = self._current(headcode, now)
             if match is None and delay is None:
                 return None
 
@@ -393,6 +441,27 @@ class TrainInfo:
             if delay:
                 info["late"] = delay[0]
             return info
+
+    def stops(self, headcode: str, now: Optional[dt.datetime] = None) -> list[dict[str, Any]]:
+        """Where the train showing this headcode calls, in order.
+
+        Each is {name, time, where}, `where` as in Schedule.stops: it says
+        which side of our area a stop is, or which station on the map it is,
+        so the caller can tell which the train has passed.
+        """
+        now = now or dt.datetime.now(tz=LONDON)
+        with self._lock:
+            match, _ = self._current(headcode, now)
+        if match is None:
+            return []
+        return [{"name": name, "time": clock(minutes), "where": where} for name, minutes, where in match[0].stops]
+
+    def _current(self, headcode: str, now: dt.datetime) -> tuple[Optional[tuple[Schedule, dt.date]], Optional[tuple[int, str, float]]]:
+        """The schedule and the latest lateness report for a headcode. Call with the lock held."""
+        delay = self._delays.get(headcode)
+        if delay and now.timestamp() - delay[2] > DELAY_MAX_AGE_SECONDS:
+            delay = None
+        return self._match(headcode, now, delay[1] if delay else None), delay
 
     def _match(self, headcode: str, now: dt.datetime, moving_id: Optional[str]) -> Optional[tuple[Schedule, dt.date]]:
         # An activation names the exact schedule; prefer the train we have

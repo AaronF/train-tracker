@@ -3,7 +3,8 @@
 // web/map_route.json holds where the lines run (see tools/make_map_route.py).
 // A train is only known to the signal section it is in, so each segment gets
 // one spot on the line: the named places sit where they really are, and the
-// segments between two places are spaced evenly between them.
+// segments between two places are spaced evenly between them. Clicking a
+// train shows where it calls beside the map.
 import L from 'leaflet';
 import { ROUTES, NO_STATION, trainClass, el, locateSegments, service, running, setStatus, loadLayout, headcodeIn, renderTrainList, connect } from './lib/tracker.js';
 
@@ -202,20 +203,81 @@ document.addEventListener('DOMContentLoaded', async () => {
 	let trainInfo = {}; // headcode -> { from, to, operator, due, expected, late }
 	const markers = new Map(); // key -> { marker, tie, lead, block, id }
 
-	// What the popup says about a train: who it is, where, and how it's running.
-	const describe = (train) => {
-		const box = el('div', 'map-popup');
-		const title = el('p', 'font-bold');
-		const swatch = el('span', 'mr-2 inline-block size-3 bg-kind');
-		swatch.dataset.kind = train.kind;
-		title.append(swatch, `${train.headcode} · ${train.type}`);
-		box.append(title);
-		if (service(train)) box.append(el('p', '', service(train)));
-		if (train.info?.operator) box.append(el('p', 'text-muted', train.info.operator));
-		box.append(el('p', 'text-muted', `${train.location}, ${train.line}`));
-		if (running(train)) box.append(el('p', '', running(train)));
-		return box;
+	// --- The picked train: who it is, how it's running and where it calls ---
+	const detail = document.getElementById('detail');
+	let picked = null; // key in `markers` of the train shown beside the map
+
+	const stopRow = (state, name, time = '') => {
+		const row = el('li');
+		row.dataset.state = state;
+		row.append(el('span', '', name), el('span', 'tabular-nums whitespace-nowrap', time));
+		return row;
 	};
+
+	// The stops in order, with the train itself where it has got to: on a
+	// stop's own row while it is there, otherwise on a row of its own
+	// between the last stop it passed and the next.
+	const timeline = (train) => {
+		const stops = train.info?.stops || [];
+		const list = el('ol', 'stops');
+		const rows = stops.map((stop, i) => {
+			const time = stop.time && (i === 0 ? `dep ${stop.time}` : i === stops.length - 1 ? `arr ${stop.time}` : stop.time);
+			return stopRow(stop.passed ? 'passed' : stop.here ? 'now' : 'next', stop.name, time);
+		});
+		if (!stops.some((stop) => stop.here)) {
+			const next = stops.findIndex((stop) => !stop.passed);
+			rows.splice(next < 0 ? rows.length : next, 0, stopRow('now', train.location));
+		}
+		list.append(...rows);
+		return list;
+	};
+
+	const renderDetail = (train) => {
+		detail.toggleAttribute('data-empty', !train);
+		if (!train) {
+			detail.replaceChildren(el('p', 'text-sm text-muted', 'Click a train to see where it calls.'));
+			return;
+		}
+
+		const head = el('div', 'flex items-start gap-3');
+		const code = el('span', 'flex-none rounded-sm bg-kind px-1.5 py-0.5 text-[0.9375rem] font-bold tracking-[0.03em] text-white tabular-nums', train.headcode);
+		const title = el('div', 'min-w-0 flex-1');
+		title.append(
+			el('h2', 'leading-[1.25] font-bold', service(train) || train.type),
+			el('p', 'mt-0.5 text-sm text-muted', [train.info?.operator, service(train) && train.type].filter(Boolean).join(' · ')),
+		);
+		const close = el('button', '-mt-1 -mr-1 flex-none rounded-sm px-2 py-0.5 text-xl leading-none text-muted hover:text-ink', '×');
+		close.type = 'button';
+		close.setAttribute('aria-label', 'Close');
+		close.addEventListener('click', () => pick(null));
+		head.append(code, title, close);
+
+		const box = el('div');
+		box.dataset.kind = train.kind;
+		box.append(head);
+		if (running(train)) box.append(el('p', 'mt-3 text-lg leading-[1.25] font-bold', running(train)));
+		box.append(el('p', `${running(train) ? 'mt-0.5' : 'mt-3'} text-sm text-muted`, `${train.location}, ${train.line}`));
+		if (train.info?.stops?.length) {
+			box.append(timeline(train), el('p', 'mt-3 text-xs text-muted', 'Times are from the timetable.'));
+		} else {
+			box.append(el('p', 'mt-4 text-sm text-muted', 'No timetable found for this train.'));
+		}
+		detail.replaceChildren(box);
+	};
+
+	let shown = new Map(); // key -> train, as last drawn
+	const pick = (key) => {
+		picked = key;
+		for (const [k, held] of markers) held.marker.getElement()?.classList.toggle('picked', k === key);
+		renderDetail(shown.get(key));
+	};
+	// On a narrow screen the panel is under the map: bring it into view.
+	const reveal = () => {
+		if (detail.getBoundingClientRect().top > window.innerHeight - 80) {
+			detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+		}
+	};
+	renderDetail(null);
 
 	const renderTrains = () => {
 		const present = order
@@ -260,7 +322,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 					icon: L.divIcon({ className: 'map-train-icon', html: block, iconSize: [0, 0] }),
 					riseOnHover: true,
 				}).addTo(map);
-				marker.bindPopup('', { closeButton: false });
+				marker.on('click', () => {
+					pick(key);
+					reveal();
+				});
 				held = { marker, tie, lead, block };
 				markers.set(key, held);
 			} else if (held.id !== train.id) {
@@ -286,12 +351,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 				icon.title = summary;
 				icon.setAttribute('aria-label', summary);
 			}
-			// The popup points at the top of the block, not at the spot on the line
-			// it stands off from. Leaflet's tip ends about 10px above the offset.
-			const tall = train.point === 'n' || train.point === 's' ? MARKER.point : 0;
-			held.marker.getPopup().options.offset = L.point(dx, dy - (MARKER.height + tall) / 2 + 7);
-			held.marker.setPopupContent(describe(train));
 		}
+
+		// The picked train's panel follows it; a train that has left the map closes it.
+		shown = wanted;
+		if (picked) pick(wanted.has(picked) ? picked : null);
 
 		renderTrainList(present);
 	};
