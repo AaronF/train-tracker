@@ -120,13 +120,14 @@ SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hou
 
 ## Map
 
-`http://localhost:1857/map` (linked from the header) draws the same trains over a grey OpenStreetMap background. Click a train to see, beside the map, its service, operator, lateness and where it calls, with the stops it has passed greyed out.
+`http://localhost:1857/map` (linked from the header) draws the same trains over a plain grey background map. Click a train to see, beside the map, its service, operator, lateness and where it calls, with the stops it has passed greyed out. The line it has come along is lit in its type colour.
 
 - A train is only known to the signal section it is in, so each segment has one spot on the line. The named places sit where they really are; the segments between two places are spaced evenly between them. A train can be a mile or so from its marker.
 - From Wellingborough to the junction for Corby all four tracks run together, so fast-line trains are drawn west of the line and slow-line trains east of it.
 - The stops come from the train's schedule (`train_info.py`) and are published with the rest of `trains/info`. Which ones it has passed is worked out from where it is on the map, not from the clock: `mark_stops` in `watch_trains.py`.
 - `web/map_route.json` holds where the lines and places are. It is built from OpenStreetMap by `tools/make_map_route.py` (instructions at the top of the script) and only needs rebuilding if the tracked area grows. New segments in `web/segments.json` are placed automatically.
-- The background comes from `tile.openstreetmap.org`, so the browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/map.js`.
+- The lit line is worked out in `map.js` (`renderTrail`), not recorded: it runs from the edge of the map, or from the train's first stop if that is on the map, to where the train is now. A southbound train south of the junction is taken to have come from Corby if its timetable calls there, otherwise down the main line.
+- The background is Esri's grey canvas map (light or dark to match the page) from `server.arcgisonline.com`, which needs no key. The browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/map.js`.
 
 ## Tests
 

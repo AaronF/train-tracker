@@ -423,15 +423,6 @@
 	font-family: var(--font-sans);
 }
 
-/* The background map is there for bearings; colour on it means a train. So
-   it is drawn in soft greys: pale by day, and a mid slate (not black) when
-   the page is dark, so the roads and town names can still be read. */
-.leaflet-tile-pane { filter: grayscale(1) contrast(0.75) brightness(1.08); }
-
-@media (prefers-color-scheme: dark) {
-	.leaflet-tile-pane { filter: grayscale(1) invert(0.86) contrast(0.8); }
-}
-
 .leaflet-bar a,
 .leaflet-bar a:hover {
 	border-color: var(--rule);
@@ -449,6 +440,8 @@
 /* The tracked lines: a pale bed under the rail lifts them off the map. */
 .map-bed { stroke: var(--panel); stroke-opacity: 0.85; }
 .map-rail { stroke: var(--rail); }
+/* Where the picked train has been, in its type colour (map.js sets data-kind). */
+.map-trail { stroke: var(--kind, var(--kind-other)); }
 
 .map-stop {
 	stroke: var(--rail);

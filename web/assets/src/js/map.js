@@ -4,12 +4,15 @@
 // A train is only known to the signal section it is in, so each segment gets
 // one spot on the line: the named places sit where they really are, and the
 // segments between two places are spaced evenly between them. Clicking a
-// train shows where it calls beside the map.
+// train shows where it calls beside the map, and lights the line it has come
+// along in the train's colour.
 import L from 'leaflet';
 import { ROUTES, NO_STATION, trainClass, el, locateSegments, service, running, setStatus, loadLayout, headcodeIn, renderTrainList, connect } from './lib/tracker.js';
 
-const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+// Esri's grey canvas: land, water and the main roads, with the town names on
+// a layer of their own. There is a light one and a dark one, to go with the page.
+const TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_{theme}_Gray_{part}/MapServer/tile/{z}/{y}/{x}';
+const TILE_CREDIT = 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors';
 
 // A train marker is a block beside the track, as on the diagram, tied to a
 // dot on the line at the train's spot. The block's size in pixels is needed
@@ -49,6 +52,12 @@ const spotAt = (line, total, distance) => {
 		at: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
 		bearing: (Math.atan2(east, b[0] - a[0]) * 180) / Math.PI,
 	};
+};
+
+// The points of a line between two distances along it.
+const stretch = (line, total, from, to) => {
+	const [start, end] = from < to ? [from, to] : [to, from];
+	return [spotAt(line, total, start).at, ...line.filter((_, i) => total[i] > start && total[i] < end), spotAt(line, total, end).at];
 };
 
 // How far along a line its nearest spot to a point is.
@@ -140,7 +149,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 	// --- Map ---
 	const map = L.map('map', { minZoom: 9, maxZoom: 16 });
 	map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-	L.tileLayer(TILES, { maxZoom: 19, attribution: TILE_CREDIT }).addTo(map);
+	const dark = window.matchMedia('(prefers-color-scheme: dark)');
+	const background = ['Base', 'Reference'].map((part) =>
+		L.tileLayer(TILES, { theme: () => (dark.matches ? 'Dark' : 'Light'), part, maxNativeZoom: 16, attribution: part === 'Base' ? TILE_CREDIT : '' }).addTo(map),
+	);
+	dark.addEventListener('change', () => background.forEach((layer) => layer.redraw()));
 	const home = L.latLngBounds([...route.main, ...route.branch]);
 	const showAll = () => map.fitBounds(home, { padding: [48, 48] });
 	showAll();
@@ -153,11 +166,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 		L.polyline(points, { className: 'map-rail', weight: 4, interactive: false }).addTo(map);
 	}
 
+	// Drawn over the rail and under the station dots: the picked train's trail.
+	const trail = L.polyline([], { className: 'map-trail', weight: 5, interactive: false }).addTo(map);
+
 	// Place names sit under the trains, pushed off the line the way it is
 	// heading, which is the one side a train marker never stands.
+	const onMain = (name) => name in ROUTES[0].tracks[0].places;
 	map.createPane('places').style.zIndex = 450;
 	for (const [name, at] of Object.entries(route.places)) {
-		const line = name in ROUTES[0].tracks[0].places ? lines.main : lines.branch;
+		const line = onMain(name) ? lines.main : lines.branch;
 		const { bearing } = spotAt(line.points, line.total, distanceTo(line.points, line.total, at));
 		const [dx, dy] = [Math.sin(toRadians(bearing)), -Math.cos(toRadians(bearing))];
 		const label = el('span', NO_STATION.has(name) ? 'map-place map-place-plain' : 'map-place totem', name);
@@ -172,7 +189,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	}
 
 	// --- Segments: where each one is shown ---
-	const segments = {}; // SEGxx -> { at, bearing, slot, point, line, location }
+	const segments = {}; // SEGxx -> { at, bearing, slot, point, line, location, follows, north, distance }
 	const order = []; // SEGxx ids in the order the train list shows them
 	for (const { follows, tracks } of ROUTES) {
 		const line = lines[follows];
@@ -189,7 +206,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 				const together = distances[i] < junction;
 				const slot = together ? (follows === 'main' ? n - 2 : n + 1) : n ? 1 : -1;
 				const heading = spot.bearing + (track.towards === 'far' ? 0 : 180);
-				segments[id] = { ...spot, slot, point: pointing(heading), line: track.name, location: locations[i] };
+				segments[id] = {
+					...spot,
+					slot,
+					point: pointing(heading),
+					line: track.name,
+					location: locations[i],
+					follows,
+					north: track.towards === 'far',
+					distance: distances[i],
+				};
 				order.push(id);
 			});
 		});
@@ -235,7 +261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	const renderDetail = (train) => {
 		detail.toggleAttribute('data-empty', !train);
 		if (!train) {
-			detail.replaceChildren(el('p', 'text-sm text-muted', 'Click a train to see where it calls.'));
+			detail.replaceChildren(el('p', 'text-sm text-muted', 'Click a train to see where it calls and where it has been.'));
 			return;
 		}
 
@@ -265,11 +291,39 @@ document.addEventListener('DOMContentLoaded', async () => {
 		detail.replaceChildren(box);
 	};
 
+	// Where the picked train has been: the line behind it, from the edge of
+	// the map or from where it set out, if that is on the map. A train heading
+	// north came up from the southern end. One heading south came down the
+	// main line or the branch. Past the junction that is the line it is on.
+	// South of it the timetable says: only a train from Corby calls there.
+	// Without a timetable it is taken to have kept to its pair of tracks.
+	const renderTrail = (train) => {
+		if (!train) {
+			trail.setLatLngs([]);
+			return;
+		}
+		const stops = train.info?.stops || [];
+		const calls = (name) => stops.some((stop) => stop.name === name);
+		const fromBranch = Object.keys(route.places).some((name) => !onMain(name) && calls(name));
+		const came = train.north || train.distance >= junction || !stops.length ? train.follows : fromBranch ? 'branch' : 'main';
+		const line = lines[came];
+
+		let from = train.north ? 0 : line.total[line.total.length - 1];
+		const origin = route.places[stops[0]?.name];
+		if (origin) {
+			const setOut = distanceTo(line.points, line.total, origin);
+			if (train.north ? setOut <= train.distance : setOut >= train.distance) from = setOut;
+		}
+		trail.setLatLngs(stretch(line.points, line.total, from, train.distance));
+		trail.getElement()?.setAttribute('data-kind', train.kind);
+	};
+
 	let shown = new Map(); // key -> train, as last drawn
 	const pick = (key) => {
 		picked = key;
 		for (const [k, held] of markers) held.marker.getElement()?.classList.toggle('picked', k === key);
 		renderDetail(shown.get(key));
+		renderTrail(shown.get(key));
 	};
 	// On a narrow screen the panel is under the map: bring it into view.
 	const reveal = () => {
