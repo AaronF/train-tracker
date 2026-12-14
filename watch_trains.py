@@ -41,6 +41,9 @@ MQTT_TOPIC_BASE = "trains/segments"
 
 RETRY_BACKOFF_START = 1
 RETRY_BACKOFF_MAX = 60
+# This many unreadable frames in a row means the feed is garbled, not that one
+# message was bad: drop the connection and start again.
+GARBLED_FRAMES = 20
 PUBLISH_INTERVAL_SECONDS = 5
 
 # Text map of every line each publish. On by default in a terminal, off under
@@ -310,6 +313,9 @@ class Listener(stomp.ConnectionListener):
         # Counted here (STOMP thread), read and reset by the status line.
         self.frames = 0
         self.moves = 0
+        self.bad = 0
+        # Unreadable frames since the last good one (see GARBLED_FRAMES).
+        self.bad_streak = 0
 
     def on_connected(self, frame: Any) -> None:
         self.conn.subscribe(destination=self.destination, id="td", ack="auto")
@@ -327,8 +333,11 @@ class Listener(stomp.ConnectionListener):
         try:
             data = json.loads(frame.body)
         except json.JSONDecodeError:
+            self.bad += 1
+            self.bad_streak += 1
             logging.warning("stomp_bad_json length=%s", len(frame.body or ""))
             return
+        self.bad_streak = 0
 
         if is_movements:
             if self.info is not None:
@@ -364,14 +373,48 @@ class Listener(stomp.ConnectionListener):
         logging.warning("stomp_disconnected")
 
 
-def ensure_stomp_connection(conn: stomp.Connection, retry_state: dict[str, Any]) -> None:
-    if conn.is_connected():
+def open_stomp_connection(listener: Listener) -> stomp.Connection:
+    conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
+    conn.set_listener("", listener)
+    listener.conn = conn
+    return conn
+
+
+def close_stomp_connection(conn: "stomp.Connection | None") -> None:
+    """End a connection for good: no more frames for the listener, reader thread stops."""
+    if conn is None:
         return
+    try:
+        if conn.get_listener("") is not None:
+            conn.remove_listener("")
+        conn.transport.disconnect_socket()
+    except Exception as exc:
+        logging.warning("stomp_close_failed error=%s", exc)
+
+
+def ensure_stomp_connection(conn: "stomp.Connection | None", listener: Listener,
+                            retry_state: dict[str, Any]) -> "stomp.Connection | None":
+    """The connection to use from now on: the one given while it is up, otherwise a new one.
+
+    Never connect() the same Connection twice. If its old reader thread is
+    still alive (busy in on_message when a heartbeat timeout closed the
+    socket, or left from a connect that timed out), stomp.py lets it read the
+    new socket alongside the new thread. Each then gets half of every frame,
+    nothing parses, and it stays that way until the process is restarted:
+    the map goes empty while the connection reads as up.
+    """
+    if conn is not None and conn.is_connected():
+        if listener.bad_streak < GARBLED_FRAMES:
+            return conn
+        logging.error("stomp_garbled bad_frames_in_a_row=%s reconnecting", listener.bad_streak)
+        listener.bad_streak = 0
 
     now = time.time()
     if now < retry_state["next_try_at"]:
-        return
+        return conn
 
+    close_stomp_connection(conn)
+    conn = open_stomp_connection(listener)
     try:
         logging.info("stomp_connect_attempt host=%s port=%s", HOST, PORT)
         conn.connect(NETWORK_RAIL_USERNAME, NETWORK_RAIL_PASSWORD, wait=True)
@@ -379,11 +422,13 @@ def ensure_stomp_connection(conn: stomp.Connection, retry_state: dict[str, Any])
             retry_state["ever_connected"] = True
             reset_retry(retry_state)
             logging.info("stomp_connected host=%s port=%s", HOST, PORT)
-            return
+            return conn
         schedule_retry(retry_state, now, "stomp_reconnect_scheduled")
     except Exception as exc:
         logging.error("stomp_connect_failed error=%s", exc)
         schedule_retry(retry_state, now, "stomp_reconnect_scheduled")
+    close_stomp_connection(conn)
+    return conn
 
 
 # MQTT runtime
@@ -490,18 +535,18 @@ def build_info_payload(segments: dict[str, Any], info: "train_info.TrainInfo") -
     return payload
 
 
-def log_status(stomp_conn: stomp.Connection, mqtt_client: mqtt.Client, listener: Listener) -> None:
-    frames, moves = listener.frames, listener.moves
-    listener.frames = listener.moves = 0
+def log_status(stomp_conn: "stomp.Connection | None", mqtt_client: mqtt.Client, listener: Listener) -> None:
+    frames, moves, bad = listener.frames, listener.moves, listener.bad
+    listener.frames = listener.moves = listener.bad = 0
     trains = sum(len(seg["trains"]) for seg in SEGMENTS.values())
     # frames=0 while connected means Network Rail has stopped sending.
-    level = logging.WARNING if frames == 0 or not mqtt_client.is_connected() else logging.INFO
+    level = logging.WARNING if frames == 0 or bad or not mqtt_client.is_connected() else logging.INFO
     logging.log(
         level,
-        "status stomp=%s mqtt=%s td_frames=%s our_moves=%s trains_on_map=%s window=%ss",
-        "up" if stomp_conn.is_connected() else "down",
+        "status stomp=%s mqtt=%s td_frames=%s our_moves=%s bad_frames=%s trains_on_map=%s window=%ss",
+        "up" if stomp_conn is not None and stomp_conn.is_connected() else "down",
         "up" if mqtt_client.is_connected() else "down",
-        frames, moves, trains, STATUS_INTERVAL_SECONDS,
+        frames, moves, bad, trains, STATUS_INTERVAL_SECONDS,
     )
 
 
@@ -519,13 +564,12 @@ def main() -> None:
             daemon=True,
         ).start()
 
-    stomp_conn = stomp.Connection([(HOST, PORT)], heartbeats=HEARTBEATS_MS)
     passings = None
     if DATA_DIR.lower() not in ("", "0", "off", "false", "no"):
         passings = passing_log.PassingLog(Path(DATA_DIR), SEGMENTS, PASSING_FLUSH_SECONDS)
         logging.info("passing_log file=%s every=%ss", passings.path.resolve(), PASSING_FLUSH_SECONDS)
-    listener = Listener(stomp_conn, DESTINATION, SEGMENTS, info, passings)
-    stomp_conn.set_listener("", listener)
+    listener = Listener(None, DESTINATION, SEGMENTS, info, passings)
+    stomp_conn = None  # made by ensure_stomp_connection, a new one for every connect
     stomp_retry = new_retry_state()
     next_status_at = time.time() + STATUS_INTERVAL_SECONDS
 
@@ -535,7 +579,7 @@ def main() -> None:
 
     try:
         while True:
-            ensure_stomp_connection(stomp_conn, stomp_retry)
+            stomp_conn = ensure_stomp_connection(stomp_conn, listener, stomp_retry)
 
             if time.time() >= next_status_at:
                 log_status(stomp_conn, mqtt_client, listener)
@@ -565,7 +609,8 @@ def main() -> None:
         logging.info("shutdown_requested")
     finally:
         try:
-            stomp_conn.disconnect()
+            if stomp_conn is not None:
+                stomp_conn.disconnect()
         except Exception:
             pass
 
