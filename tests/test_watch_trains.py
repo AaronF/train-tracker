@@ -1,6 +1,11 @@
+import json
 import re
+import socket
+import threading
+import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,6 +129,105 @@ def test_status_line_warns_when_feed_silent(caplog, segments):
     with caplog.at_level("INFO"):
         wt.log_status(_Conn(True), _Conn(True), listener)
     assert caplog.records[-1].levelname == "WARNING"
+
+
+def test_status_line_warns_about_unreadable_frames(caplog, segments):
+    listener = wt.Listener(_Conn(True), "/topic/x", segments)
+    listener.on_message(SimpleNamespace(headers={"subscription": "td"}, body='type": "SF"}}]'))
+    assert (listener.frames, listener.bad, listener.bad_streak) == (1, 1, 1)
+    with caplog.at_level("INFO"):
+        wt.log_status(_Conn(True), _Conn(True), listener)
+    assert "bad_frames=1" in caplog.text
+    assert caplog.records[-1].levelname == "WARNING"
+    listener.on_message(SimpleNamespace(headers={"subscription": "td"}, body="[]"))
+    assert listener.bad_streak == 0
+
+
+# --- reconnecting ---------------------------------------------------------
+
+TD_BATCH = json.dumps([{"SF_MSG": {"msg_type": "SF", "area_id": "X0", "time": "1", "address": "%02x" % i, "data": "40"}}
+                       for i in range(60)])
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    """A stand-in for Network Rail on this machine: says hello, then sends TD batches without stopping."""
+    def send_batches(client):
+        try:
+            got = b""
+            while b"\x00" not in got:  # the CONNECT frame
+                got += client.recv(4096)
+            client.sendall(b"CONNECTED\nversion:1.1\nheart-beat:200,0\n\n\x00")
+            while True:
+                client.sendall(("MESSAGE\nsubscription:td\nmessage-id:1\ndestination:/topic/x\n"
+                                "content-length:%d\n\n%s\x00" % (len(TD_BATCH), TD_BATCH)).encode())
+                time.sleep(0.02)
+        except OSError:
+            pass
+
+    def accept():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=send_batches, args=(client,), daemon=True).start()
+
+    server = socket.create_server(("127.0.0.1", 0))
+    host, port = server.getsockname()
+    monkeypatch.setattr(wt, "HOST", host)
+    monkeypatch.setattr(wt, "PORT", port)
+    monkeypatch.setattr(wt, "HEARTBEATS_MS", (0, 200))  # gives up after 0.3s of silence
+    threading.Thread(target=accept, daemon=True).start()
+    yield
+    server.close()
+
+
+class _StallsOnce(wt.Listener):
+    """Takes a second over its fifth frame, long enough for the heartbeat to time out."""
+    def on_message(self, frame):
+        super().on_message(frame)
+        if self.frames == 5:
+            time.sleep(1.0)
+
+
+def _run(listener, seconds, conn=None):
+    retry = wt.new_retry_state()
+    end = time.time() + seconds
+    while time.time() < end:
+        conn = wt.ensure_stomp_connection(conn, listener, retry)
+        time.sleep(0.05)
+    return conn
+
+
+def test_feed_still_readable_after_reconnect(feed, segments):
+    # 2026-12-14: the map went empty for six hours with the connection "up",
+    # every frame cut in pieces. This is one way to get there: a heartbeat
+    # timeout closes the socket while the reader thread is busy, the same
+    # Connection is connected again, and the old thread wakes up and reads
+    # the new socket as well.
+    listener = _StallsOnce(None, "/topic/x", segments)
+    conn = _run(listener, 2.5)
+    try:
+        assert conn.is_connected()
+        assert listener.frames > 30  # it did reconnect and carry on
+        assert listener.bad == 0
+    finally:
+        wt.close_stomp_connection(conn)
+
+
+def test_garbled_feed_is_dropped_and_reconnected(feed, segments, caplog):
+    listener = wt.Listener(None, "/topic/x", segments)
+    first = _run(listener, 0.5)
+    listener.bad_streak = wt.GARBLED_FRAMES
+    second = _run(listener, 0.5, first)
+    try:
+        assert second is not first
+        assert not first.is_connected() and second.is_connected()
+        assert "stomp_garbled" in caplog.text
+        assert listener.bad_streak == 0
+    finally:
+        wt.close_stomp_connection(second)
 
 
 def test_late_cancel_from_previous_td_does_not_remove_train(segments):
