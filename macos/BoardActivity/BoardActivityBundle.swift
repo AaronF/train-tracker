@@ -31,6 +31,8 @@ struct BoardLiveActivity: Widget {
 			.padding(.horizontal, 14)
 			.padding(.vertical, 12)
 			.activityBackgroundTint(Look.board)
+			// A click on the board opens the app's window.
+			.widgetURL(URL(string: "traintracker://board"))
 		} dynamicIsland: { context in
 			DynamicIsland {
 				DynamicIslandExpandedRegion(.leading) {

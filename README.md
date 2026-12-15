@@ -102,11 +102,12 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 - It only shows trains at home. Where the broker can't be reached the board says it is paused, and the app looks again every minute and whenever the network changes.
 - It disconnects while the Mac or its display is asleep. The topics are retained, so the board is current again a moment after waking.
-- macOS only lets the app in front start a Live Activity, and ends every one after 8 hours. So the app keeps one board up for as long as it runs and replaces it every 7½ hours. For that it has to come to the front: it does so for a fraction of a second and hands the Mac back to the app you were using. If macOS won't let it, the app's window says a click is needed.
-- Closing the window leaves the board in the menu bar. Quit the app, or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac.
-- The broker's address, port, username and password are entered in the app: Train Tracker > Settings (⌘,), or "Broker Settings…" in its window. Nothing is read from `.env`, so the app holds no login until you give it one. The password is kept in your keychain.
+- macOS only starts a Live Activity for an app with a window on screen, and ends every one after 8 hours. So the app keeps one board up for as long as it runs and replaces it every 7½ hours. It usually has no window open then, so for that moment it puts a clear one-point window in the corner of the screen. Nothing is seen and the app you are using keeps the keyboard. If macOS still refuses, the app's window says so, and opening it tries again.
+- Closing the window leaves the board in the menu bar. Quit the app (⌘Q with its window open), or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac, with no window.
+- The broker's address, port, username and password are entered in the app: Train Tracker > Settings (⌘,), or "Broker Settings…" in its window. Nothing is read from `.env`, so the app holds no login until you give it one. They are kept in the app's preferences on this Mac, the password included.
 - The first time it connects, macOS asks whether Train Tracker may find devices on the local network. Allow it, or the board can't reach the broker.
-- The app is signed to run on this Mac only, so each newly installed build is a stranger to macOS: it asks about the local network again, and asks for your Mac password before it lets the new build read the broker's password from the keychain ("Always Allow" stops it asking until the next install).
+- The app is signed to run on this Mac only, so each newly installed build is a stranger to macOS and it asks about the local network again. That is also why the password is not in the keychain: macOS asked for the Mac's password every time the app read its own item.
+- It is a menu bar app: it is in the Dock only while one of its windows is open, unless "Keep Train Tracker in the Dock" is on. To get the window back, open the app again or click the board that drops down from the menu bar.
 - The board logic in `macos/Board/Board.swift` is a port of `Board.kt` in the Android app, which is a port of the board in `web/assets/src/js/main.js`. Keep the three in step.
 
 Build and install (needs Xcode 27.3 or later):

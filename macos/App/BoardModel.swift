@@ -34,18 +34,18 @@ struct Snapshot: Equatable {
 ///   paused and looks again every minute, and at once when the network changes.
 /// - While the Mac or its display sleeps it disconnects. The topics are
 ///   retained, so the board is current again a moment after waking.
-/// - macOS only lets the front app start a Live Activity, and ends every one
-///   after 8 hours. So one activity is kept for as long as the app runs,
-///   saying "Paused" when there is nothing to show instead of coming and
-///   going, and it is replaced before the 8 hours are up. When the app has to
-///   be in front for that and isn't, it comes forward for a moment and then
-///   hands the Mac back to the app that was in use.
+/// - macOS only starts a Live Activity for an app that has a window on
+///   screen, and ends every one after 8 hours. So one activity is kept for as
+///   long as the app runs, saying "Paused" when there is nothing to show
+///   instead of coming and going, and it is replaced before the 8 hours are
+///   up. The app usually has no window open then, so for that moment it puts
+///   up one nobody can see (`foothold`).
 @MainActor
 final class BoardModel: ObservableObject {
 	enum MenuBar: Equatable {
 		case off
 		case showing
-		/// macOS refused because the app was not in front.
+		/// macOS refused, and goes on refusing: opening the app's window will do it.
 		case needsClick
 		case unavailable(String)
 	}
@@ -68,16 +68,18 @@ final class BoardModel: ObservableObject {
 		let override = UserDefaults.standard.double(forKey: "RenewAfterSeconds")
 		return override > 0 ? override : 7.5 * 3600
 	}()
-	/// Coming forward takes the keyboard from whatever is in use, so it is
-	/// tried a few times and then left to a click on the app.
-	private static let comeForwardTries = 3
+	/// A start macOS keeps refusing is tried a few times, a minute apart, and
+	/// then left until the app's window is next opened.
+	private static let startTries = 3
 
 	@Published private(set) var snapshot = Snapshot(link: .connecting, rows: [], status: "Connecting")
 	@Published private(set) var menuBar = MenuBar.off
 	@Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
 	@Published private(set) var loginError: String?
-	@Published private(set) var broker = Broker()
-	@Published private(set) var settingsError: String?
+	@Published private(set) var broker = Broker.load()
+	@Published var keepsInDock: Bool {
+		didSet { UserDefaults.standard.set(keepsInDock, forKey: "keepsInDock") }
+	}
 	@Published var showsInMenuBar: Bool {
 		didSet {
 			guard showsInMenuBar != oldValue else { return }
@@ -86,7 +88,6 @@ final class BoardModel: ObservableObject {
 		}
 	}
 
-	private var brokerLoaded = false
 	private var board: Board?
 
 	private var client: MQTTClient?
@@ -106,12 +107,23 @@ final class BoardModel: ObservableObject {
 	private var activity: Activity<BoardAttributes>?
 	private var activityStartedAt = Date()
 	private var lastStartAt = Date.distantPast
-	private var cameForwardAt = Date.distantPast
-	private var comeForwardTries = 0
-	/// Set while the app has put itself in front, with what to do afterwards.
-	private var handBack: (() -> Void)?
-	/// True while the app is bringing itself forward, when no window is wanted.
-	private(set) var comingForward = false
+	private var triedStartAt = Date.distantPast
+	private var startTries = 0
+	private var settling = false // a start or a replacement is being tried
+	/// One clear point at the corner of the screen. macOS refuses to start a
+	/// Live Activity for an app with no window on screen ("Target is not
+	/// foreground"), and a menu bar app has none most of the time.
+	private lazy var foothold: NSWindow = {
+		let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless, backing: .buffered, defer: false)
+		window.isOpaque = false
+		window.backgroundColor = .clear
+		window.hasShadow = false
+		window.ignoresMouseEvents = true
+		window.isReleasedWhenClosed = false
+		window.isExcludedFromWindowsMenu = true
+		window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+		return window
+	}()
 	private var lastPushed: BoardAttributes.ContentState?
 	private var lastPushAt = Date.distantPast
 	private var pushing = false
@@ -119,6 +131,7 @@ final class BoardModel: ObservableObject {
 	init() {
 		UserDefaults.standard.register(defaults: ["showsInMenuBar": true])
 		showsInMenuBar = UserDefaults.standard.bool(forKey: "showsInMenuBar")
+		keepsInDock = UserDefaults.standard.bool(forKey: "keepsInDock")
 	}
 
 	func start() {
@@ -154,16 +167,10 @@ final class BoardModel: ObservableObject {
 			MainActor.assumeIsolated { self?.render() } // keeps the "no update" warning honest
 		}
 
-		// Off the main thread: macOS may stop to ask before it hands the
-		// password over, which it does for a newly installed build.
-		Task {
-			broker = await Task.detached { Broker.load() }.value
-			brokerLoaded = true
-			connect()
-		}
+		connect()
 		showInMenuBar()
-		// Opened in the background (at login, say), macOS refuses the start.
-		if menuBar == .needsClick { comeForward() }
+		// Opened with no window (at login, say), macOS refuses the start.
+		if menuBar == .needsClick { startBehindTheScenes() }
 	}
 
 	/// Called before the app quits: a board nobody is updating should not stay up.
@@ -179,7 +186,7 @@ final class BoardModel: ObservableObject {
 
 	/// New details from Settings: keep them, and connect afresh with them.
 	func setBroker(_ new: Broker) {
-		settingsError = new.save()
+		new.save()
 		broker = new
 		generation += 1
 		client?.stop()
@@ -194,7 +201,7 @@ final class BoardModel: ObservableObject {
 
 	private func connect() {
 		retry?.cancel()
-		guard brokerLoaded, !asleep, client == nil, board != nil, !broker.host.isEmpty else { return render() }
+		guard !asleep, client == nil, board != nil, !broker.host.isEmpty else { return render() }
 		generation += 1
 		let mine = generation
 		let client = MQTTClient(broker: broker, topics: boardTopics) { [weak self] event in
@@ -277,7 +284,7 @@ final class BoardModel: ObservableObject {
 	// MARK: - What to show
 
 	private func render() {
-		guard !asleep, brokerLoaded else { return }
+		guard !asleep else { return }
 		let now = Date()
 		let next: Snapshot
 		if board == nil {
@@ -316,7 +323,7 @@ final class BoardModel: ObservableObject {
 			log.notice("board: \(next.link.rawValue, privacy: .public), \(next.rows.isEmpty ? next.status : next.rows.headline(), privacy: .public)")
 		}
 		push()
-		if showsInMenuBar, menuBar == .needsClick || renewalDue { comeForward() }
+		if showsInMenuBar, menuBar == .needsClick || renewalDue { startBehindTheScenes() }
 	}
 
 	// MARK: - The menu bar
@@ -325,62 +332,36 @@ final class BoardModel: ObservableObject {
 		activity != nil && Date().timeIntervalSince(activityStartedAt) > Self.renewAfter
 	}
 
-	/// The app has come to the front, which is the only time macOS allows a start.
+	/// The app's own window has come up, so a start macOS refused can go ahead.
 	func appBecameActive() {
-		if showsInMenuBar {
-			if activity == nil { showInMenuBar() } else if renewalDue { renew() }
-		}
-		if menuBar == .showing { comeForwardTries = 0 }
-		if let handBack {
-			self.handBack = nil
-			comingForward = false
-			handBack()
-		}
+		startTries = 0
+		settle(withFoothold: false)
 	}
 
-	/// Puts the app in front for long enough to start an activity, then gives
-	/// the Mac back to the app that was in use (see `appBecameActive`).
-	private func comeForward() {
-		guard !asleep, handBack == nil else { return }
-		// Just in front is sometimes too soon for macOS: leave a refused start a few seconds.
-		if NSApp.isActive { return Date().timeIntervalSince(lastStartAt) > 5 ? appBecameActive() : () }
-		guard comeForwardTries < Self.comeForwardTries, Date().timeIntervalSince(cameForwardAt) > 60 else { return }
-		comeForwardTries += 1
-		cameForwardAt = Date()
-		log.notice("coming forward to put the board in the menu bar")
+	/// Starts or replaces the activity with no window of the app's open.
+	private func startBehindTheScenes() {
+		guard !asleep, !settling else { return }
+		guard startTries < Self.startTries, Date().timeIntervalSince(triedStartAt) > 60 else { return }
+		startTries += 1
+		triedStartAt = Date()
+		settle(withFoothold: true)
+	}
 
-		let wasHidden = NSApp.isHidden
-		let previous = NSWorkspace.shared.frontmostApplication
-		handBack = {
-			if wasHidden {
-				NSApp.hide(nil)
-			} else if let previous {
-				NSApp.yieldActivation(to: previous)
-				previous.activate()
+	private func settle(withFoothold: Bool) {
+		guard !settling, showsInMenuBar, activity == nil || renewalDue else { return }
+		settling = true
+		if withFoothold { foothold.orderFrontRegardless() }
+		Task {
+			// macOS can take a moment to notice the window, so a refused
+			// start is tried again a few times before giving up.
+			for wait in [0, 0.15, 0.3, 0.6, 1.0] {
+				guard showsInMenuBar, activity == nil || renewalDue else { break }
+				if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+				if activity == nil { showInMenuBar() } else { renew() }
 			}
-		}
-		comingForward = true
-		let configuration = NSWorkspace.OpenConfiguration()
-		configuration.activates = true
-		NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] _, error in
-			guard let error else { return }
-			DispatchQueue.main.async {
-				MainActor.assumeIsolated {
-					log.notice("could not come forward: \(error.localizedDescription, privacy: .public)")
-					self?.handBack = nil
-					self?.comingForward = false
-				}
-			}
-		}
-		// If macOS never puts the app in front, don't hold the next try up.
-		DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-			MainActor.assumeIsolated {
-				guard let self, self.handBack != nil else { return }
-				log.notice("macOS did not bring the app forward")
-				self.handBack = nil
-				self.comingForward = false
-				if self.activity == nil { self.menuBar = .needsClick }
-			}
+			if withFoothold { foothold.orderOut(nil) }
+			settling = false
+			if menuBar == .showing { startTries = 0 }
 		}
 	}
 
@@ -413,7 +394,7 @@ final class BoardModel: ObservableObject {
 		push()
 	}
 
-	/// Starts a new activity. nil if macOS refused, which it does unless the app is in front.
+	/// Starts a new activity. nil if macOS refused, which it does unless the app has a window on screen.
 	private func request() -> Activity<BoardAttributes>? {
 		lastStartAt = Date()
 		do {
@@ -473,7 +454,7 @@ final class BoardModel: ObservableObject {
 		lastPushed = nil
 		// Straight back, but not round and round if macOS keeps ending it.
 		menuBar = .needsClick
-		if Date().timeIntervalSince(lastStartAt) > 10 { comeForward() }
+		if Date().timeIntervalSince(lastStartAt) > 10 { startBehindTheScenes() }
 	}
 
 	/// Sends the board to the activity if it has changed, or to show it is still looked after.
