@@ -91,7 +91,7 @@ final class BoardModel: ObservableObject {
 	private var generation = 0 // which client's events still count
 	private var connected = false
 	private var hadConnection = false
-	private var blocked = false
+	private var cause = MQTTClient.Cause.network // why the last try failed
 	private var failures = 0 // tries in a row that ended without a connection
 	private var lastDataAt: Date?
 	private var quietUntil = Date.distantPast
@@ -189,19 +189,20 @@ final class BoardModel: ObservableObject {
 			log.notice("connected to the broker")
 			connected = true
 			hadConnection = true
-			blocked = false
+			cause = .network
 			failures = 0
 		case .message(let topic, let payload):
 			if board?.apply(topic: topic, payload: payload) == true { lastDataAt = Date() }
-		case .closed(let reason, let blocked):
+		case .closed(let reason, let cause):
 			log.notice("broker connection closed: \(reason, privacy: .public)")
 			client = nil
 			connected = false
 			lastDataAt = nil
-			self.blocked = blocked
+			self.cause = cause
 			failures += 1
-			// Three quick tries, then a look every minute: this isn't home.
-			let delay = failures < Self.attemptsBeforePausing ? 3.0 : 60.0
+			// Three quick tries, then a look every minute: this isn't home. A
+			// login the broker turned down won't be right three seconds later.
+			let delay = failures < Self.attemptsBeforePausing && cause != .refused ? 3.0 : 60.0
 			let work = DispatchWorkItem { [weak self] in
 				MainActor.assumeIsolated { self?.connect() }
 			}
@@ -274,8 +275,10 @@ final class BoardModel: ObservableObject {
 			}
 		} else {
 			if now < quietUntil { return }
-			if blocked {
+			if cause == .blocked {
 				next = Snapshot(link: .offline, rows: [], status: "macOS is blocking Train Tracker from the local network. Allow it in System Settings, Privacy & Security, Local Network.")
+			} else if cause == .refused {
+				next = Snapshot(link: .offline, rows: [], status: "The broker refused the username or password. Correct them in .env and install again.")
 			} else if failures >= Self.attemptsBeforePausing {
 				hadConnection = false
 				next = Snapshot(link: .idle, rows: [], status: "Paused: the broker can't be reached from this network.")
