@@ -26,5 +26,9 @@ tools/
 # credentials (BuildConfig) and the APK.
 android/
 
+# The Mac app likewise. Its build folder holds the MQTT credentials
+# (Broker.plist inside the app).
+macos/
+
 # Passing logs written by a local run.
 data/

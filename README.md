@@ -96,6 +96,34 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## Mac app
+
+`macos/` is a small app that shows the Desborough board in the Mac's menu bar as a Live Activity (macOS 27.3 or later). The menu bar shows a train and a few characters: `Passing`, the time the next train is due, or its headcode. Click it for the full board. Like the Android app it connects straight to the MQTT broker (port `1883`) and does not need the web server.
+
+- It only shows trains at home. Where the broker can't be reached the board says it is paused, and the app looks again every minute and whenever the network changes.
+- It disconnects while the Mac or its display is asleep. The topics are retained, so the board is current again a moment after waking.
+- macOS only lets the app in front start a Live Activity, and ends every one after 8 hours. So the app keeps one board up for as long as it runs and replaces it every 7½ hours. For that it has to come to the front: it does so for a fraction of a second and hands the Mac back to the app you were using. If macOS won't let it, the app's window says a click is needed.
+- Closing the window leaves the board in the menu bar. Quit the app, or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac.
+- The broker details are read from `.env` at build time and end up inside the app, so don't share the app. To point an installed app at another address: `defaults write io.github.aaronf.traintracker.mac MQTTHost 10.0.0.5` (and `MQTTPort`).
+- The first time it connects, macOS asks whether Train Tracker may find devices on the local network. Allow it, or the board can't reach the broker. The app is signed to run on this Mac only, so macOS asks again after each install.
+- The board logic in `macos/Board/Board.swift` is a port of `Board.kt` in the Android app, which is a port of the board in `web/assets/src/js/main.js`. Keep the three in step.
+
+Build and install (needs Xcode 27.3 or later, and `.env`):
+
+```bash
+macos/install.sh
+```
+
+That builds the app, moves it to `/Applications` and opens it. Keep to one copy of the app: with a second (one left in a build folder, say) macOS can load the board from the wrong one and then takes it down.
+
+Tests of the board logic and the MQTT reader, which run without Xcode's project:
+
+```bash
+cd macos && swift test
+```
+
+The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity` and `Shared` are synchronised, so a new Swift file in one of them needs no change to the project. `Config/embed.sh` copies the font, `web/segments.json`, the icon and the broker details into the app at build time.
+
 ## Busy times
 
 `watch_trains.py` records every train at each named place on the map in a SQLite file, `data/passings.db`: Wellingborough and Kettering (all four lines), Desborough and Market Harborough (fast lines) and Corby (slow lines). Each row has the place, line, time, weekday, hour, headcode, kind (express, stopping, freight...), direction, and the operator, origin, destination and lateness when `train_info.py` knows them, plus the booked time at Desborough. A train crossing between lines at a place counts once. A train that turns round in a platform under a new headcode counts as an arrival and a departure, but a headcode that only exists between two renames in place (1Y03 → 1H03 → 1H10 at Kettering) is dropped, so a signaller's correction isn't counted as a train. The places and their berths are in `passing_log.py` and must match `places` in `web/assets/src/js/lib/tracker.js` (a test checks). It also records each minute the TD feed was sending (the `coverage` table) and each 10-minute block our own TD areas sent anything, heartbeats included (`area_coverage`), so the figures count only hours the tracker saw in full and an outage, of the whole feed or just our areas, doesn't read as a quiet spell.
