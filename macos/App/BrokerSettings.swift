@@ -23,14 +23,14 @@ struct BrokerSettings: View {
 			} header: {
 				Text("MQTT broker")
 			} footer: {
-				Text("The broker the tracker publishes to, on its plain MQTT port. The password is kept in your keychain.")
+				Text("The broker the tracker publishes to, on its plain MQTT port. These are kept in the app's settings on this Mac.")
 					.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.autocorrectionDisabled()
 
 			Section {
 				HStack(alignment: .firstTextBaseline) {
-					Text(model.settingsError ?? (model.snapshot.link == .live ? "Connected." : model.snapshot.status))
+					Text(model.snapshot.link == .live ? "Connected." : model.snapshot.status)
 						.foregroundStyle(.secondary)
 						.fixedSize(horizontal: false, vertical: true)
 					Spacer()
@@ -44,8 +44,6 @@ struct BrokerSettings: View {
 		.frame(width: 440)
 		.fixedSize(horizontal: false, vertical: true)
 		.onAppear(perform: show)
-		// The saved details are read a moment after launch.
-		.onChange(of: model.broker) { show() }
 	}
 
 	private func show() {
