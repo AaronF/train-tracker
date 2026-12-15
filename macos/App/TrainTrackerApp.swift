@@ -59,6 +59,10 @@ struct TrainTrackerApp: App {
 			BoardWindow(model: delegate.model)
 		}
 		.windowResizability(.contentSize)
+
+		Settings {
+			BrokerSettings(model: delegate.model)
+		}
 	}
 }
 
@@ -89,6 +93,11 @@ private struct BoardWindow: View {
 				if let error = model.loginError {
 					Text(error).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 				}
+			}
+
+			HStack {
+				Spacer()
+				SettingsLink { Text("Broker Settings…") }
 			}
 		}
 		.padding(20)

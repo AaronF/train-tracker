@@ -76,6 +76,8 @@ final class BoardModel: ObservableObject {
 	@Published private(set) var menuBar = MenuBar.off
 	@Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
 	@Published private(set) var loginError: String?
+	@Published private(set) var broker = Broker()
+	@Published private(set) var settingsError: String?
 	@Published var showsInMenuBar: Bool {
 		didSet {
 			guard showsInMenuBar != oldValue else { return }
@@ -84,7 +86,7 @@ final class BoardModel: ObservableObject {
 		}
 	}
 
-	private let broker = Broker.load()
+	private var brokerLoaded = false
 	private var board: Board?
 
 	private var client: MQTTClient?
@@ -152,7 +154,13 @@ final class BoardModel: ObservableObject {
 			MainActor.assumeIsolated { self?.render() } // keeps the "no update" warning honest
 		}
 
-		connect()
+		// Off the main thread: macOS may stop to ask before it hands the
+		// password over, which it does for a newly installed build.
+		Task {
+			broker = await Task.detached { Broker.load() }.value
+			brokerLoaded = true
+			connect()
+		}
 		showInMenuBar()
 		// Opened in the background (at login, say), macOS refuses the start.
 		if menuBar == .needsClick { comeForward() }
@@ -169,9 +177,24 @@ final class BoardModel: ObservableObject {
 
 	// MARK: - The broker
 
+	/// New details from Settings: keep them, and connect afresh with them.
+	func setBroker(_ new: Broker) {
+		settingsError = new.save()
+		broker = new
+		generation += 1
+		client?.stop()
+		client = nil
+		connected = false
+		hadConnection = false
+		lastDataAt = nil
+		failures = 0
+		cause = .network
+		connect()
+	}
+
 	private func connect() {
 		retry?.cancel()
-		guard !asleep, client == nil, board != nil, !broker.host.isEmpty else { return render() }
+		guard brokerLoaded, !asleep, client == nil, board != nil, !broker.host.isEmpty else { return render() }
 		generation += 1
 		let mine = generation
 		let client = MQTTClient(broker: broker, topics: boardTopics) { [weak self] event in
@@ -254,13 +277,13 @@ final class BoardModel: ObservableObject {
 	// MARK: - What to show
 
 	private func render() {
-		guard !asleep else { return }
+		guard !asleep, brokerLoaded else { return }
 		let now = Date()
 		let next: Snapshot
 		if board == nil {
 			next = Snapshot(link: .offline, rows: [], status: "This build has no segment layout. Build it again.")
 		} else if broker.host.isEmpty {
-			next = Snapshot(link: .offline, rows: [], status: "No broker set. Add MQTT_HOST to .env and build again.")
+			next = Snapshot(link: .offline, rows: [], status: "No broker set. Enter where it is in Settings.")
 		} else if connected {
 			if let lastDataAt, let rows = board?.rows() {
 				let sinceData = now.timeIntervalSince(lastDataAt)
@@ -278,7 +301,7 @@ final class BoardModel: ObservableObject {
 			if cause == .blocked {
 				next = Snapshot(link: .offline, rows: [], status: "macOS is blocking Train Tracker from the local network. Allow it in System Settings, Privacy & Security, Local Network.")
 			} else if cause == .refused {
-				next = Snapshot(link: .offline, rows: [], status: "The broker refused the username or password. Correct them in .env and install again.")
+				next = Snapshot(link: .offline, rows: [], status: "The broker refused the username or password. Correct them in Settings.")
 			} else if failures >= Self.attemptsBeforePausing {
 				hadConnection = false
 				next = Snapshot(link: .idle, rows: [], status: "Paused: the broker can't be reached from this network.")
