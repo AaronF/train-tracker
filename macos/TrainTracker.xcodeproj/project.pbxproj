@@ -194,7 +194,6 @@
 				"$(SRCROOT)/../android/app/src/main/assets/doto-OFL.txt",
 				"$(SRCROOT)/../web/segments.json",
 				"$(SRCROOT)/../web/icon.png",
-				"$(SRCROOT)/../.env",
 			);
 			name = "Embed board files";
 			outputPaths = (
@@ -202,7 +201,6 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/doto-OFL.txt",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/segments.json",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AppIcon.icns",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Broker.plist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;

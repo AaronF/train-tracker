@@ -104,11 +104,12 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 - It disconnects while the Mac or its display is asleep. The topics are retained, so the board is current again a moment after waking.
 - macOS only lets the app in front start a Live Activity, and ends every one after 8 hours. So the app keeps one board up for as long as it runs and replaces it every 7½ hours. For that it has to come to the front: it does so for a fraction of a second and hands the Mac back to the app you were using. If macOS won't let it, the app's window says a click is needed.
 - Closing the window leaves the board in the menu bar. Quit the app, or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac.
-- The broker details are read from `.env` at build time and end up inside the app, so don't share the app. To point an installed app at another address: `defaults write io.github.aaronf.traintracker.mac MQTTHost 10.0.0.5` (and `MQTTPort`).
-- The first time it connects, macOS asks whether Train Tracker may find devices on the local network. Allow it, or the board can't reach the broker. The app is signed to run on this Mac only, so macOS asks again after each install.
+- The broker's address, port, username and password are entered in the app: Train Tracker > Settings (⌘,), or "Broker Settings…" in its window. Nothing is read from `.env`, so the app holds no login until you give it one. The password is kept in your keychain.
+- The first time it connects, macOS asks whether Train Tracker may find devices on the local network. Allow it, or the board can't reach the broker.
+- The app is signed to run on this Mac only, so each newly installed build is a stranger to macOS: it asks about the local network again, and asks for your Mac password before it lets the new build read the broker's password from the keychain ("Always Allow" stops it asking until the next install).
 - The board logic in `macos/Board/Board.swift` is a port of `Board.kt` in the Android app, which is a port of the board in `web/assets/src/js/main.js`. Keep the three in step.
 
-Build and install (needs Xcode 27.3 or later, and `.env`):
+Build and install (needs Xcode 27.3 or later):
 
 ```bash
 macos/install.sh
@@ -122,7 +123,7 @@ Tests of the board logic and the MQTT reader, which run without Xcode's project:
 cd macos && swift test
 ```
 
-The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity` and `Shared` are synchronised, so a new Swift file in one of them needs no change to the project. `Config/embed.sh` copies the font, `web/segments.json`, the icon and the broker details into the app at build time.
+The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity` and `Shared` are synchronised, so a new Swift file in one of them needs no change to the project. `Config/embed.sh` copies the font, `web/segments.json` and the icon into the app at build time.
 
 ## Busy times
 
