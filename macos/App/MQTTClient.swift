@@ -8,9 +8,17 @@ final class MQTTClient: @unchecked Sendable {
 		/// Logged in and subscribed. The topics are retained, so the current state follows at once.
 		case connected
 		case message(topic: String, payload: String)
-		/// It is over, and was not asked to be. `blocked` means macOS refused
-		/// the app access to the local network.
-		case closed(reason: String, blocked: Bool)
+		/// It is over, and was not asked to be.
+		case closed(reason: String, cause: Cause)
+	}
+
+	enum Cause: Sendable {
+		/// The broker did not answer, or the connection dropped.
+		case network
+		/// macOS refused the app access to the local network.
+		case blocked
+		/// The broker answered and turned the username or password down.
+		case refused
 	}
 
 	private static let keepAlive: UInt16 = 30
@@ -67,7 +75,7 @@ final class MQTTClient: @unchecked Sendable {
 			// Network.framework would keep trying by itself. The board decides
 			// when to try again, so this attempt ends here.
 			let blocked = connection.currentPath?.unsatisfiedReason == .localNetworkDenied
-			finish(error.localizedDescription, blocked: blocked)
+			finish(error.localizedDescription, cause: blocked ? .blocked : .network)
 		case .failed(let error):
 			finish(error.localizedDescription)
 		default:
@@ -96,8 +104,10 @@ final class MQTTClient: @unchecked Sendable {
 		switch packet {
 		case .connack(returnCode: 0):
 			send(MQTT.subscribe(packetID: 1, topics: topics))
+		case .connack(4), .connack(5):
+			finish("The broker refused the username or password.", cause: .refused)
 		case .connack(let code):
-			finish(code == 4 || code == 5 ? "The broker refused the username or password." : "The broker refused the connection (code \(code)).")
+			finish("The broker refused the connection (code \(code)).")
 		case .suback:
 			guard !subscribed else { return }
 			subscribed = true
@@ -134,7 +144,7 @@ final class MQTTClient: @unchecked Sendable {
 		})
 	}
 
-	private func finish(_ reason: String?, blocked: Bool = false) {
+	private func finish(_ reason: String?, cause: Cause = .network) {
 		guard !finished else { return }
 		finished = true
 		pinger?.cancel()
@@ -144,7 +154,7 @@ final class MQTTClient: @unchecked Sendable {
 		} else {
 			connection.cancel()
 		}
-		if let reason { emit(.closed(reason: reason, blocked: blocked)) }
+		if let reason { emit(.closed(reason: reason, cause: cause)) }
 	}
 
 	private func emit(_ event: Event) {
