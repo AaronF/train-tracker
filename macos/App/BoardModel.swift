@@ -58,9 +58,10 @@ final class BoardModel: ObservableObject {
 	/// After this many tries in a row the broker is taken to be out of reach.
 	private static let attemptsBeforePausing = 3
 	/// The activity is marked stale if the app stops refreshing it, so a board
-	/// left behind by a crash doesn't go on claiming a train is passing.
-	private static let refreshEvery = 60.0
-	private static let staleIfSilentFor = 150.0
+	/// left behind by a crash doesn't go on claiming a train is passing. Each
+	/// refresh makes macOS draw the whole board again, so they are far apart.
+	private static let refreshEvery = 300.0
+	private static let staleIfSilentFor = 660.0
 	/// macOS takes an activity down 8 hours after it started. The board is
 	/// replaced with a new one before then. (`-RenewAfterSeconds 30` on the
 	/// command line shortens this, to try the replacement out.)
@@ -97,6 +98,8 @@ final class BoardModel: ObservableObject {
 	private var cause = MQTTClient.Cause.network // why the last try failed
 	private var failures = 0 // tries in a row that ended without a connection
 	private var lastDataAt: Date?
+	/// The last message on each topic, and whether it was a segment update.
+	private var lastMessages: [String: (payload: String, isSegments: Bool)] = [:]
 	private var quietUntil = Date.distantPast
 	private var asleep = false
 	private var retry: DispatchWorkItem?
@@ -163,14 +166,21 @@ final class BoardModel: ObservableObject {
 		}
 		monitor.start(queue: .global(qos: .utility))
 
-		ticker = Timer.scheduledTimer(withTimeInterval: Self.tickSeconds, repeats: true) { [weak self] _ in
-			MainActor.assumeIsolated { self?.render() } // keeps the "no update" warning honest
-		}
-
+		startTicking()
 		connect()
 		showInMenuBar()
 		// Opened with no window (at login, say), macOS refuses the start.
 		if menuBar == .needsClick { startBehindTheScenes() }
+	}
+
+	/// Keeps the "no update" warning honest, and the activity refreshed and renewed.
+	private func startTicking() {
+		ticker?.invalidate()
+		let timer = Timer.scheduledTimer(withTimeInterval: Self.tickSeconds, repeats: true) { [weak self] _ in
+			MainActor.assumeIsolated { self?.render() }
+		}
+		timer.tolerance = Self.tickSeconds / 5 // lets macOS group it with other work
+		ticker = timer
 	}
 
 	/// Called before the app quits: a board nobody is updating should not stay up.
@@ -222,7 +232,17 @@ final class BoardModel: ObservableObject {
 			cause = .network
 			failures = 0
 		case .message(let topic, let payload):
-			if board?.apply(topic: topic, payload: payload) == true { lastDataAt = Date() }
+			// The backend sends the whole board every 5 seconds, changed or
+			// not. A repeat still shows the tracker is alive, but there is
+			// nothing to read in it or to draw.
+			if let last = lastMessages[topic], last.payload == payload {
+				if last.isSegments { lastDataAt = Date() }
+				if snapshot.link == .live { return }
+			} else {
+				let isSegments = board?.apply(topic: topic, payload: payload) == true
+				lastMessages[topic] = (payload, isSegments)
+				if isSegments { lastDataAt = Date() }
+			}
 		case .closed(let reason, let cause):
 			log.notice("broker connection closed: \(reason, privacy: .public)")
 			client = nil
@@ -261,6 +281,8 @@ final class BoardModel: ObservableObject {
 		guard !asleep else { return }
 		log.notice("asleep: disconnecting")
 		asleep = true
+		ticker?.invalidate()
+		ticker = nil
 		retry?.cancel()
 		generation += 1
 		client?.stop()
@@ -273,6 +295,7 @@ final class BoardModel: ObservableObject {
 		guard asleep else { return }
 		log.notice("awake: reconnecting")
 		asleep = false
+		startTicking()
 		failures = 0
 		quietUntil = Date().addingTimeInterval(Self.quietSeconds)
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds + 0.1) { [weak self] in
