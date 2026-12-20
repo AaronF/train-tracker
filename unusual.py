@@ -14,13 +14,16 @@ these reasons (REASONS):
 - test: Q on a passenger-class headcode (1Q, 2Q, 3Q), as on Network Rail's
   test and measurement trains.
 - light engine: a locomotive running on its own (class 0).
-- not in the timetable: no schedule matched it. Diversions from other
-  operators show up this way, as train_info.py only loads East Midlands
-  Railway and freight. Only counted at two places or more, so a mistyped
+- not in the timetable: no schedule matched a train that isn't freight.
+  Diversions from other operators show up this way, as train_info.py only
+  loads East Midlands Railway and freight. Freight is left out: plenty of
+  ordinary freight goes unmatched, and its headcodes change too often to
+  learn as regulars. Only counted at two places or more, so a mistyped
   headcode that never moved is left out.
 - new route: a passenger train between two places no passenger train has run
   between on any other day in the previous 4 weeks. Only judged once the log
-  has 2 weeks of history before the train.
+  has 2 weeks of history before the train, and not for test trains, whose
+  routes are always new.
 
 A train that keeps coming back stops being news: one whose route, or whose
 headcode, ran on ROUTINE_DAYS other days in the previous 4 weeks is left out,
@@ -59,6 +62,7 @@ ROUTINE_DAYS = 4
 # "New route" needs this much history before the train to mean anything.
 WARM_UP_DAYS = 14
 PASSENGER_CLASSES = "129"
+FREIGHT_CLASSES = "45678"
 HEADCODE = re.compile(r"^[0-9][A-Z][0-9]{2}$")  # leaves out "****" and other berth fill-ins
 
 
@@ -131,7 +135,7 @@ def reasons(run: dict[str, Any]) -> list[str]:
         found.append("test")
     if headcode[0] == "0":
         found.append("light engine")
-    if not run["origin"] and len(run["places"]) >= 2:
+    if not run["origin"] and len(run["places"]) >= 2 and headcode[0] not in FREIGHT_CLASSES:
         found.append("unscheduled")
     return found
 
@@ -159,7 +163,8 @@ def find_unusual(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         day = dt.date.fromisoformat(run["date"])
         why = reasons(run)
         route = _route(run)
-        if route and (day - first).days >= WARM_UP_DAYS and _other_days(route_seen[route], day) == 0:
+        if (route and "test" not in why and (day - first).days >= WARM_UP_DAYS
+                and _other_days(route_seen[route], day) == 0):
             why.append("new route")
         if not why:
             continue

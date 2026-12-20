@@ -62,6 +62,13 @@ def test_6q_engineers_train_is_not_a_test_train(log):
     assert found(log) == []
 
 
+def test_unscheduled_freight_is_left_out(log):
+    run(log, "4D31", 2)
+    run(log, "6Z05", 2)  # still a one-off
+    run(log, "0M79", 2)  # still a light engine
+    assert sorted(found(log)) == [("0M79", ["light engine", "unscheduled"]), ("6Z05", ["one-off"])]
+
+
 def test_unscheduled_train_seen_at_one_place_is_left_out(log):
     run(log, "1Y99", 2, places=("Wellingborough",))
     assert found(log) == []
@@ -99,6 +106,13 @@ def test_new_passenger_route_after_warm_up(log):
     run(log, "1B99", 16, info={"from": "London St Pancras", "to": "Scarborough"})
     run(log, "1B98", 3, info={"from": "London St Pancras", "to": "Skegness"})  # too early to judge
     assert found(log) == [("1B99", ["new route"])]
+
+
+def test_test_train_is_not_also_a_new_route(log):
+    for day in range(1, 17):
+        run(log, "1B31", day, info=EMR)
+    run(log, "1Q69", 16, info={"from": "South Croydon", "to": "Derby R.T.C."})
+    assert found(log) == [("1Q69", ["test"])]
 
 
 def test_window_counts_back_from_the_last_day_recorded(log):

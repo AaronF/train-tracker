@@ -156,8 +156,8 @@ SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hou
 - a one-off: Z in the headcode (1Z50, 6Z94), a special or a train planned at short notice
 - a test train: 1Q, 2Q or 3Q
 - a light engine: headcodes starting 0
-- not in the timetable: no schedule matched it, at two places or more. Diversions from other operators show up this way, as `train_info.py` only loads East Midlands Railway and freight.
-- a new route: a passenger train between two places no passenger train ran between on any other day in the previous 4 weeks, once the log has 2 weeks of history
+- not in the timetable: no schedule matched it, at two places or more. Diversions from other operators show up this way, as `train_info.py` only loads East Midlands Railway and freight. Freight is left out: plenty of ordinary freight goes unmatched.
+- a new route: a passenger train between two places no passenger train ran between on any other day in the previous 4 weeks, once the log has 2 weeks of history. Test trains don't get this too, as their routes are always new.
 
 A train whose route or headcode ran on 4 or more other days in the previous 4 weeks is a regular and is left out, so an engineers' train that runs every night (6Z08 at Wellingborough) drops out after its fourth night. The rules and their numbers are at the top of `unusual.py`. The same log is at `/api/unusual?days=30`, and in the terminal:
 
