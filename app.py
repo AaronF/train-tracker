@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 import busy
+import unusual
 
 load_dotenv()
 
@@ -54,6 +55,21 @@ def busy_summary():
 	if group not in busy.GROUPS or place not in busy.PLACE_ORDER:
 		abort(400)
 	response = jsonify(busy.load(DATA_DIR / "passings.db", group, place))
+	response.headers["Cache-Control"] = "no-store"
+	return response
+
+
+@app.route("/unusual")
+def unusual_page():
+	return send_from_directory(WEB_DIR, "unusual.html")
+
+
+@app.route("/api/unusual")
+def unusual_log():
+	days = request.args.get("days", 30, type=int)
+	if not 1 <= days <= 3660:
+		abort(400)
+	response = jsonify(unusual.load(DATA_DIR / "passings.db", days))
 	response.headers["Cache-Control"] = "no-store"
 	return response
 

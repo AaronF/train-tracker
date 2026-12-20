@@ -149,6 +149,23 @@ For anything else, query the tables directly (DB Browser for SQLite, `sqlite3`, 
 SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hour;
 ```
 
+## Unusual trains
+
+`http://localhost:1857/unusual` (linked from the header) is a log of the trains out of the ordinary, newest first, a day at a time: the last week, month or year. It is worked out from `passings.db` each time the page loads, so it needs no extra storage and reaches back as far as the busy times do. The rows of one headcode at each place are one run of that train, and a run is unusual if it is:
+
+- a one-off: Z in the headcode (1Z50, 6Z94), a special or a train planned at short notice
+- a test train: 1Q, 2Q or 3Q
+- a light engine: headcodes starting 0
+- not in the timetable: no schedule matched it, at two places or more. Diversions from other operators show up this way, as `train_info.py` only loads East Midlands Railway and freight.
+- a new route: a passenger train between two places no passenger train ran between on any other day in the previous 4 weeks, once the log has 2 weeks of history
+
+A train whose route or headcode ran on 4 or more other days in the previous 4 weeks is a regular and is left out, so an engineers' train that runs every night (6Z08 at Wellingborough) drops out after its fourth night. The rules and their numbers are at the top of `unusual.py`. The same log is at `/api/unusual?days=30`, and in the terminal:
+
+```bash
+python3 unusual.py                       # the last 30 days
+python3 unusual.py --days 365 path/to/passings.db
+```
+
 ## Map
 
 `http://localhost:1857/map` (linked from the header) draws the same trains over a plain grey background map. Click a train to see, beside the map, its service, operator, lateness and where it calls, with the stops it has passed greyed out. The line it has come along is lit in its type colour.

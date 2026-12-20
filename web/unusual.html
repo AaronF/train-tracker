@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" class="bg-panel font-sans text-ink">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="color-scheme" content="light dark">
+	<title>Unusual trains · Train tracker</title>
+	<link rel="icon" href="favicon.svg" type="image/svg+xml">
+
+	<link rel="stylesheet" href="assets/dist/css/main.css">
+	<script src="assets/dist/js/unusual.js"></script>
+</head>
+<body class="leading-[1.4]">
+	<main class="mx-auto max-w-304 px-4 pt-5 pb-8 wide:px-6 wide:pt-8 wide:pb-12">
+		<header class="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-b-2 border-ink pb-4">
+			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]">Unusual trains</h1>
+			<div class="flex flex-wrap items-center gap-x-6 gap-y-1">
+				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="/">Track diagram</a>
+				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="map">Map</a>
+				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="busy">Busy times</a>
+			</div>
+		</header>
+
+		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule py-4">
+			<div class="inline-flex rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="How far back" id="days_filter">
+				<button type="button" class="filter-button" data-days="7" aria-pressed="false">Week</button>
+				<button type="button" class="filter-button" data-days="30" aria-pressed="true">Month</button>
+				<button type="button" class="filter-button" data-days="365" aria-pressed="false">Year</button>
+			</div>
+			<p class="text-[0.9375rem] text-muted tabular-nums" id="summary" role="status">Loading</p>
+		</div>
+
+		<p class="py-10 text-muted" id="empty" hidden></p>
+
+		<!-- A section per day, newest first, built by unusual.js. -->
+		<div id="days"></div>
+
+		<details class="py-6">
+			<summary class="cursor-pointer font-bold">What counts as unusual</summary>
+			<ul class="mt-3 grid max-w-176 list-disc gap-2 pl-5 text-[0.9375rem]">
+				<li><strong>One-off</strong>: a Z in the headcode (1Z50, 6Z94), which marks a special or a train planned at short notice: railtours, stock moves, extra freight.</li>
+				<li><strong>Test train</strong>: 1Q, 2Q or 3Q, as on Network Rail's test and measurement trains.</li>
+				<li><strong>Light engine</strong>: a locomotive running on its own (headcodes starting 0).</li>
+				<li><strong>Not in the timetable</strong>: no schedule matched it. Trains of other operators on diversion show up this way.</li>
+				<li><strong>New route</strong>: a passenger train between two places that no passenger train has run between on any other day in the previous 4 weeks.</li>
+			</ul>
+			<p class="mt-3 max-w-176 text-[0.9375rem] text-muted">A train with the same route or headcode on 4 or more other days in the previous 4 weeks is a regular and is left out. The log is worked out from the trains recorded for <a class="underline underline-offset-2 hover:text-ink" href="busy">Busy times</a>, so it reaches back as far as they do.</p>
+		</details>
+	</main>
+</body>
+</html>
