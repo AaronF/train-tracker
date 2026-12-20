@@ -62,7 +62,7 @@ ROUTINE_DAYS = 4
 # "New route" needs this much history before the train to mean anything.
 WARM_UP_DAYS = 14
 PASSENGER_CLASSES = "129"
-FREIGHT_CLASSES = "45678"
+FREIGHT_CLASSES = "4678"  # 5 is empty coaches, not freight
 HEADCODE = re.compile(r"^[0-9][A-Z][0-9]{2}$")  # leaves out "****" and other berth fill-ins
 
 

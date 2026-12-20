@@ -66,7 +66,9 @@ def test_unscheduled_freight_is_left_out(log):
     run(log, "4D31", 2)
     run(log, "6Z05", 2)  # still a one-off
     run(log, "0M79", 2)  # still a light engine
-    assert sorted(found(log)) == [("0M79", ["light engine", "unscheduled"]), ("6Z05", ["one-off"])]
+    run(log, "5Q73", 2)  # empty coaches aren't freight
+    assert sorted(found(log)) == [("0M79", ["light engine", "unscheduled"]), ("5Q73", ["unscheduled"]),
+                                  ("6Z05", ["one-off"])]
 
 
 def test_unscheduled_train_seen_at_one_place_is_left_out(log):
