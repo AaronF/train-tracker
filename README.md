@@ -78,6 +78,23 @@ Open:
 
 - `http://localhost:1857`
 
+## Asking Claude about the trains
+
+The web server has an MCP endpoint, `/mcp`, so a Claude chat on any device can answer "what's that train?", "what went past at 3am?", "when is Desborough busiest?" and "anything unusual this week?". The tools are in `mcp_server.py` and only read: live trains from the MQTT broker, and the rest from `passings.db`.
+
+Claude calls connectors from Anthropic's servers, so `/mcp` has to be on the internet. It is off until you set it up:
+
+1. Make a token, put it in `.env` as `MCP_TOKEN` and restart the web server:
+   ```bash
+   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+2. In a Cloudflare Tunnel, add a public hostname for `http://<server-ip>:1857` with the path `^/mcp$`, so it forwards nothing else.
+3. In Claude, open Settings → Connectors → Add custom connector. The URL is `https://<your-hostname>/mcp`; add a request header `Authorization` with the value `Bearer <your token>`.
+
+The web server must be running for Claude to get an answer, so under Docker turn on autostart for its container.
+
+The rest of the web server has no sign-in, and `/assets/config.js` gives out the MQTT password, so three things protect it. `/mcp` doesn't exist without a token of at least 32 characters. Every request must carry the token. And any request that came through Cloudflare gets a 404 for everything but `/mcp`, even if the tunnel is pointed at the whole site. To turn it off, clear `MCP_TOKEN` and restart.
+
 ## Android app
 
 `android/` is a small app that shows the Desborough board as an ongoing notification and a home-screen widget. It connects straight to the MQTT broker (port `1883`), so it does not need the web server.
