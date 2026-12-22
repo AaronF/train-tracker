@@ -1,6 +1,8 @@
 import datetime as dt
 import json
 import struct
+import threading
+import time
 
 import pytest
 
@@ -109,25 +111,53 @@ def segment_with(berth):
     return next(s for s, seg in segment_maker.make_segments().items() if berth in seg["signals"])
 
 
+TRAINS = {
+    "live": True,
+    "segments": {segment_with("0195"): {"trains": ["1D20"]},   # at Desborough, northbound
+                 segment_with("0191"): {"trains": ["6M20"]},   # the segment before it
+                 segment_with("0066"): {"trains": ["1Y05"]},   # same line, but booked to Corby
+                 segment_with("0209"): {"trains": ["1D18"]},   # already past
+                 segment_with("0198"): {"trains": ["1C30"]},   # southbound, one segment to go
+                 segment_with("3975"): {"trains": ["1Y03"]}},  # on the Corby branch
+    "info": {"1D20": EMR,
+             "1C30": {"from": "Sheffield", "to": "London St Pancras", "due": "12:04", "expected": "12:07", "late": 3,
+                      "at": {"Market Harborough": "11:58", "Kettering": "23:59", "Wellingborough": "12:20"},
+                      "stops": [{"name": "Sheffield", "time": "10:49"}, {"name": "Kettering", "time": "23:59"}]},
+             "1Y05": {"from": "London St Pancras", "to": "Corby", "at": {"Kettering": "11:50", "Corby": "12:01"}}},
+}
+
+
 def test_trains_now(client, monkeypatch):
-    monkeypatch.setattr(mcp_server, "read_live", lambda: {
-        "live": True,
-        "segments": {segment_with("0195"): {"trains": ["1D20"]},   # at Desborough, northbound
-                     segment_with("0191"): {"trains": ["6M20"]},   # the segment before it
-                     segment_with("0066"): {"trains": ["1Y05"]},   # same line, but booked to Corby
-                     segment_with("0209"): {"trains": ["1D18"]},   # already past
-                     segment_with("0198"): {"trains": ["1C30"]},   # southbound, one segment to go
-                     segment_with("3975"): {"trains": ["1Y03"]}},  # on the Corby branch
-        "info": {"1D20": EMR, "1Y05": {"from": "London St Pancras", "to": "Corby"}}})
+    monkeypatch.setattr(mcp_server, "read_live", lambda: TRAINS)
     answer = call(client, "get_trains_now")
     trains = {t["headcode"]: t for t in answer["trains"]}
-    assert answer["live"] is True and "note" not in answer
-    assert {h: t.get("segments_to_desborough") for h, t in trains.items()} == {
+    assert answer["live"] is True and answer["place"] == "Desborough" and "note" not in answer
+    assert {h: t.get("segments_to_go") for h, t in trains.items()} == {
         "1D20": 0, "6M20": 1, "1Y05": None, "1D18": None, "1C30": 1, "1Y03": None}
     assert trains["1D20"]["location"] == "Desborough" and trains["1D20"]["late"] == 3
     assert trains["6M20"]["location"] == "Between Kettering and Desborough" and trains["6M20"]["kind"] == "freight"
     assert trains["1C30"]["direction"] == "southbound" and trains["1C30"]["line"] == "Up Fast"
+    assert trains["1C30"]["due"] == "12:04" and trains["1C30"]["calls_here"] is False
     assert trains["1Y03"]["location"] == "Corby"
+    assert not any("at" in t for t in trains.values())
+
+
+def test_trains_now_at_another_place(client, monkeypatch):
+    monkeypatch.setattr(mcp_server, "read_live", lambda: TRAINS)
+
+    def trains(place):
+        return {t["headcode"]: t for t in call(client, "get_trains_now", place=place)["trains"]}
+
+    kettering = trains("Kettering")
+    # The southbound train is on its way there; the northbound ones have gone past.
+    assert {h for h, t in kettering.items() if "segments_to_go" in t} == {"1C30"}
+    # Times are for Kettering, not Desborough, and roll over midnight.
+    assert (kettering["1C30"]["due"], kettering["1C30"]["expected"]) == ("23:59", "00:02")
+    assert kettering["1C30"]["calls_here"] is True
+    assert "due" not in kettering["1D20"]  # its time past Desborough is no use here
+    assert trains("Wellingborough")["1C30"]["calls_here"] is False
+    assert trains("Corby")["1Y03"]["segments_to_go"] == 0
+    assert "place must be one of" in call(client, "get_trains_now", place="Leicester")
 
 
 def test_old_positions_are_not_passed_off_as_live(client, monkeypatch):
@@ -135,17 +165,26 @@ def test_old_positions_are_not_passed_off_as_live(client, monkeypatch):
     assert "stopped" in call(client, "get_trains_now")["note"]
 
 
-def test_live_needs_a_fresh_message_from_every_line(monkeypatch):
-    """Retained messages alone don't show the backend is running."""
-    class Message:
-        def __init__(self, topic, data, retain):
-            self.topic, self.payload, self.retain = topic, json.dumps(data).encode(), retain
+LINES = [f"trains/segments/line_{n}" for n in (1, 2, 3, 4)]
 
+
+class Message:
+    def __init__(self, topic, data, retain):
+        self.topic, self.payload, self.retain = topic, json.dumps(data).encode(), retain
+
+
+RETAINED = [Message("trains/info", {"1D20": EMR}, True)] + [Message(t, {t[-6:]: {"trains": []}}, True) for t in LINES]
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    """A stand-in for paho's client. `messages` is what each new connection is sent."""
     class Broker:
-        messages = []
+        messages, made, answer = [], [], 0
 
         def __init__(self, *_):
-            pass
+            self.open = True
+            self.made.append(self)
 
         def connect(self, *_):
             pass
@@ -154,25 +193,64 @@ def test_live_needs_a_fresh_message_from_every_line(monkeypatch):
             for message in self.messages:
                 self.on_message(self, None, message)
 
-        def loop_start(self):
-            self.on_connect(self, None, None, 0)
+        def loop_start(self):  # on its own thread, as paho's is
+            threading.Thread(target=self.on_connect, args=(self, None, None, self.answer)).start()
 
         def disconnect(self):
-            pass
+            self.open = False
 
-        loop_stop = username_pw_set = lambda self, *_: None
+        def username_pw_set(self, *_):
+            pass
 
     monkeypatch.setenv("MQTT_HOST", "broker")
     monkeypatch.setattr(mcp_server.mqtt, "Client", Broker)
-    lines = [f"trains/segments/line_{n}" for n in (1, 2, 3, 4)]
-    retained = [Message("trains/info", {"1D20": EMR}, True)] + [Message(t, {t[-6:]: {"trains": []}}, True) for t in lines]
-    Broker.messages = retained
-    state = mcp_server.read_live(wait=0.01)
+    return Broker
+
+
+def test_live_needs_a_fresh_message_from_every_line(broker):
+    """Retained messages alone don't show the backend is running."""
+    broker.messages = RETAINED
+    state = mcp_server.LiveFeed().read(wait=0.2)
     assert state["live"] is False and len(state["segments"]) == 4 and state["info"]["1D20"]["to"] == "Sheffield"
-    Broker.messages = retained + [Message(t, {}, False) for t in lines[:3]]
-    assert mcp_server.read_live(wait=0.01)["live"] is False
-    Broker.messages = retained + [Message(t, {}, False) for t in lines]
-    assert mcp_server.read_live(wait=0.01)["live"] is True
+    broker.messages = RETAINED + [Message(t, {}, False) for t in LINES[:3]]
+    assert mcp_server.LiveFeed().read(wait=0.2)["live"] is False
+    broker.messages = RETAINED + [Message(t, {}, False) for t in LINES]
+    assert mcp_server.LiveFeed().read(wait=5)["live"] is True
+
+
+def test_one_connection_serves_every_question_until_nobody_asks(broker, monkeypatch):
+    broker.messages = RETAINED + [Message(t, {}, False) for t in LINES]
+    feed = mcp_server.LiveFeed()
+    for _ in range(3):
+        assert feed.read(wait=5)["live"] is True
+    [connection] = broker.made
+    connection.on_message(connection, None, Message(LINES[0], {"SEG00": {"trains": ["1D99"]}}, False))
+    assert feed.read()["segments"]["SEG00"]["trains"] == ["1D99"]
+
+    monkeypatch.setattr(feed, "IDLE_SECONDS", -1)  # as if nobody had asked for a while
+    connection.on_message(connection, None, Message(LINES[0], {}, False))
+    assert not connection.open
+    monkeypatch.setattr(feed, "IDLE_SECONDS", 120)
+    assert feed.read(wait=5)["live"] is True and len(broker.made) == 2  # and back when asked
+
+
+def test_a_backend_that_stops_is_noticed_without_waiting_each_time(broker, monkeypatch):
+    broker.messages = RETAINED + [Message(t, {}, False) for t in LINES]
+    feed = mcp_server.LiveFeed()
+    assert feed.read(wait=0.2)["live"] is True
+    monkeypatch.setattr(feed, "FRESH_SECONDS", 0)
+    time.sleep(0.2)
+    started = time.monotonic()
+    assert feed.read(wait=0.2)["live"] is False and time.monotonic() - started < 0.1
+
+
+def test_a_refused_login_is_explained_and_tried_afresh(broker):
+    broker.answer = 5
+    feed = mcp_server.LiveFeed()
+    for _ in range(2):
+        with pytest.raises(mcp_server.ToolError, match="refused"):
+            feed.read(wait=5)
+    assert len(broker.made) == 2 and not any(c.open for c in broker.made)
 
 
 def test_no_broker_is_explained(client, monkeypatch):

@@ -2,7 +2,7 @@ import ActivityKit
 
 /// How good the board's information is right now.
 enum Link: String, Codable, Hashable, Sendable {
-	/// Not trying: the broker can't be reached from here.
+	/// Hardly trying: there is no internet, or the tracker is out of reach.
 	case idle
 	case connecting
 	case live
@@ -24,11 +24,13 @@ struct BoardAttributes: ActivityAttributes {
 	}
 
 	struct ContentState: Codable, Hashable, Sendable {
+		/// Whose board it is, as that can change. nil from a version before it could.
+		var station: String?
 		var link: Link
 		var rows: [Row]
-		/// A few characters for the menu bar: "Passing", a time, or a headcode.
+		/// A few characters for the menu bar: "Passing", "Calling", a time, or a headcode.
 		var chip: String?
-		/// A train is passing Desborough now.
+		/// A train is there now.
 		var passing: Bool
 		/// The board in one sentence, for VoiceOver.
 		var headline: String
@@ -36,5 +38,6 @@ struct BoardAttributes: ActivityAttributes {
 		var status: String
 	}
 
+	/// Whose board it was when it went up.
 	var station: String
 }

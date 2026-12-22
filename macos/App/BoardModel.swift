@@ -8,6 +8,7 @@ private let log = Logger(subsystem: "io.github.aaronf.traintracker.mac", categor
 
 /// Everything the menu bar and the window show.
 struct Snapshot: Equatable {
+	var place: Place
 	var link: Link
 	var rows: [BoardRow]
 	var status: String
@@ -15,25 +16,25 @@ struct Snapshot: Equatable {
 	/// The same, in the form the Live Activity is given.
 	var content: BoardAttributes.ContentState {
 		BoardAttributes.ContentState(
+			station: place.rawValue,
 			link: link,
 			rows: rows.map {
 				BoardAttributes.Row(position: $0.position, headcode: $0.headcode, description: $0.description, status: $0.status, passing: $0.passing)
 			},
 			chip: rows.chip(),
 			passing: rows.lead()?.passing ?? false,
-			headline: rows.isEmpty ? status : rows.headline(),
+			headline: rows.isEmpty ? status : rows.headline(at: place),
 			status: status
 		)
 	}
 }
 
-/// Holds the MQTT connection and keeps the window and the menu bar's Live
-/// Activity up to date. Like the Android app it only shows trains at home:
+/// Asks the tracker for the board of the nearest place, or the one chosen, and
+/// keeps the window and the menu bar's Live Activity up to date.
 ///
-/// - "At home" means the broker answers. Anywhere else the board says it is
-///   paused and looks again every minute, and at once when the network changes.
-/// - While the Mac or its display sleeps it disconnects. The topics are
-///   retained, so the board is current again a moment after waking.
+/// - It works anywhere with internet. Without it the board says it is paused,
+///   and tries again every minute, and at once when the network changes.
+/// - While the Mac or its display sleeps it asks for nothing.
 /// - macOS only starts a Live Activity for an app that has a window on
 ///   screen, and ends every one after 8 hours. So one activity is kept for as
 ///   long as the app runs, saying "Paused" when there is nothing to show
@@ -51,12 +52,14 @@ final class BoardModel: ObservableObject {
 	}
 
 	private static let tickSeconds = 10.0
-	/// The backend publishes every 5 seconds; well past that, something has stopped.
-	private static let staleAfter = 30.0
-	/// Give a reconnect a moment before the board says anything about it.
+	/// How often the tracker is asked. A train takes a minute or so over a segment.
+	private static let askEvery = 15.0
+	/// A board this old is taken down, so a missed answer or two doesn't show.
+	private static let staleAfter = 45.0
+	/// After waking, give the first answer a moment before saying anything.
 	private static let quietSeconds = 4.0
-	/// After this many tries in a row the broker is taken to be out of reach.
-	private static let attemptsBeforePausing = 3
+	/// After this many tries in a row the tracker is taken to be out of reach.
+	private static let triesBeforePausing = 3
 	/// The activity is marked stale if the app stops refreshing it, so a board
 	/// left behind by a crash doesn't go on claiming a train is passing. Each
 	/// refresh makes macOS draw the whole board again, so they are far apart.
@@ -73,11 +76,20 @@ final class BoardModel: ObservableObject {
 	/// then left until the app's window is next opened.
 	private static let startTries = 3
 
-	@Published private(set) var snapshot = Snapshot(link: .connecting, rows: [], status: "Connecting")
+	@Published private(set) var snapshot = Snapshot(place: .home, link: .connecting, rows: [], status: "Connecting")
 	@Published private(set) var menuBar = MenuBar.off
 	@Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
 	@Published private(set) var loginError: String?
-	@Published private(set) var broker = Broker.load()
+	@Published private(set) var server = TrackerServer.load()
+	/// The place picked in the window. nil is whichever is nearest.
+	@Published var chosenPlace: Place? {
+		didSet {
+			guard chosenPlace != oldValue else { return }
+			UserDefaults.standard.set(chosenPlace?.rawValue, forKey: "chosenPlace")
+			if chosenPlace == nil { nearest.look() } else { nearest.stop() }
+			if place != shownPlace { showPlace() }
+		}
+	}
 	@Published var keepsInDock: Bool {
 		didSet { UserDefaults.standard.set(keepsInDock, forKey: "keepsInDock") }
 	}
@@ -89,20 +101,23 @@ final class BoardModel: ObservableObject {
 		}
 	}
 
+	private let session: URLSession = {
+		let configuration = URLSessionConfiguration.ephemeral
+		configuration.httpShouldSetCookies = false
+		return URLSession(configuration: configuration)
+	}()
+	private var asking: Task<Void, Never>?
+	private var nextAsk: DispatchWorkItem?
+	private var generation = 0 // which question's answer still counts
 	private var board: Board?
-
-	private var client: MQTTClient?
-	private var generation = 0 // which client's events still count
-	private var connected = false
-	private var hadConnection = false
-	private var cause = MQTTClient.Cause.network // why the last try failed
-	private var failures = 0 // tries in a row that ended without a connection
-	private var lastDataAt: Date?
-	/// The last message on each topic, and whether it was a segment update.
-	private var lastMessages: [String: (payload: String, isSegments: Bool)] = [:]
+	private var answeredAt: Date?
+	private var problem: TrackerServer.Problem? // why the last try failed
+	private var failures = 0 // tries in a row that failed
+	private var online = true
+	private lazy var nearest = NearestPlace { [weak self] in self?.nearestChanged() }
+	private var shownPlace = Place.home
 	private var quietUntil = Date.distantPast
 	private var asleep = false
-	private var retry: DispatchWorkItem?
 	private var ticker: Timer?
 	private let monitor = NWPathMonitor()
 	private var lastNetwork: String?
@@ -135,13 +150,12 @@ final class BoardModel: ObservableObject {
 		UserDefaults.standard.register(defaults: ["showsInMenuBar": true])
 		showsInMenuBar = UserDefaults.standard.bool(forKey: "showsInMenuBar")
 		keepsInDock = UserDefaults.standard.bool(forKey: "keepsInDock")
+		// Set this way so as not to count as a choice: a plain assignment
+		// would run didSet, even here.
+		_chosenPlace = Published(initialValue: UserDefaults.standard.string(forKey: "chosenPlace").flatMap(Place.init))
 	}
 
 	func start() {
-		if let url = Bundle.main.url(forResource: "segments", withExtension: "json"), let layout = try? String(contentsOf: url, encoding: .utf8) {
-			board = try? Board(segmentsJSON: layout)
-		}
-
 		let workspace = NSWorkspace.shared.notificationCenter
 		for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
 			workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -154,7 +168,7 @@ final class BoardModel: ObservableObject {
 			}
 		}
 
-		// A new network may be the one the broker is on: look straight away.
+		// A new network may bring the internet back: ask straight away.
 		// macOS reports a path again for changes that don't matter here, so
 		// only a different set of interfaces or routers counts as a new network.
 		monitor.pathUpdateHandler = { [weak self] path in
@@ -167,7 +181,8 @@ final class BoardModel: ObservableObject {
 		monitor.start(queue: .global(qos: .utility))
 
 		startTicking()
-		connect()
+		showPlace()
+		if chosenPlace == nil { nearest.look() }
 		showInMenuBar()
 		// Opened with no window (at login, say), macOS refuses the start.
 		if menuBar == .needsClick { startBehindTheScenes() }
@@ -185,123 +200,161 @@ final class BoardModel: ObservableObject {
 
 	/// Called before the app quits: a board nobody is updating should not stay up.
 	func shutdown() async {
-		generation += 1
-		retry?.cancel()
-		client?.stop()
-		client = nil
+		stopAsking()
 		await removeFromMenuBar()
 	}
 
-	// MARK: - The broker
+	// MARK: - The tracker
 
-	/// New details from Settings: keep them, and connect afresh with them.
-	func setBroker(_ new: Broker) {
+	/// A new address or token from Settings: keep them, and ask with them.
+	func setServer(_ new: TrackerServer) {
 		new.save()
-		broker = new
-		generation += 1
-		client?.stop()
-		client = nil
-		connected = false
-		hadConnection = false
-		lastDataAt = nil
-		failures = 0
-		cause = .network
-		connect()
+		server = new
+		startAfresh()
 	}
 
-	private func connect() {
-		retry?.cancel()
-		guard !asleep, client == nil, board != nil, !broker.host.isEmpty else { return render() }
+	/// Asks for the board, then again a little later, for as long as the Mac is awake.
+	private func ask() {
+		nextAsk?.cancel()
+		guard !asleep, asking == nil, let request = server.request(for: place) else { return render() }
 		generation += 1
 		let mine = generation
-		let client = MQTTClient(broker: broker, topics: boardTopics) { [weak self] event in
+		asking = Task { [weak self, session] in
+			let answer = await Self.send(request, on: session)
 			guard let self, self.generation == mine else { return }
-			self.handle(event)
+			self.asking = nil
+			self.take(answer)
 		}
-		self.client = client
-		client.start()
 		render()
 	}
 
-	private func handle(_ event: MQTTClient.Event) {
-		switch event {
-		case .connected:
-			log.notice("connected to the broker")
-			connected = true
-			hadConnection = true
-			cause = .network
+	private nonisolated static func send(_ request: URLRequest, on session: URLSession) async -> Result<Board, TrackerServer.Problem> {
+		guard let (data, response) = try? await session.data(for: request) else { return .failure(.unreachable) }
+		let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+		return Result { () throws(TrackerServer.Problem) in try TrackerServer.board(from: data, status: status) }
+	}
+
+	private func take(_ answer: Result<Board, TrackerServer.Problem>) {
+		let delay: Double
+		switch answer {
+		case .success(let new):
+			if problem != nil || answeredAt == nil { log.notice("the tracker is answering") }
+			board = new
+			answeredAt = Date()
+			problem = nil
 			failures = 0
-		case .message(let topic, let payload):
-			// The backend sends the whole board every 5 seconds, changed or
-			// not. A repeat still shows the tracker is alive, but there is
-			// nothing to read in it or to draw.
-			if let last = lastMessages[topic], last.payload == payload {
-				if last.isSegments { lastDataAt = Date() }
-				if snapshot.link == .live { return }
-			} else {
-				let isSegments = board?.apply(topic: topic, payload: payload) == true
-				lastMessages[topic] = (payload, isSegments)
-				if isSegments { lastDataAt = Date() }
-			}
-		case .closed(let reason, let cause):
-			log.notice("broker connection closed: \(reason, privacy: .public)")
-			client = nil
-			connected = false
-			lastDataAt = nil
-			self.cause = cause
+			delay = Self.askEvery
+		case .failure(let new):
+			if new != problem { log.notice("no board: \(String(describing: new), privacy: .public)") }
+			problem = new
 			failures += 1
-			// Three quick tries, then a look every minute: this isn't home. A
-			// login the broker turned down won't be right three seconds later.
-			let delay = failures < Self.attemptsBeforePausing && cause != .refused ? 3.0 : 60.0
-			let work = DispatchWorkItem { [weak self] in
-				MainActor.assumeIsolated { self?.connect() }
-			}
-			retry = work
-			DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+			// A few quick tries, then one a minute. A token the server turned
+			// down won't be right five seconds later.
+			delay = new.mayPass && failures < Self.triesBeforePausing ? 5 : 60
 		}
+		let work = DispatchWorkItem { [weak self] in
+			MainActor.assumeIsolated { self?.ask() }
+		}
+		nextAsk = work
+		DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
 		render()
+	}
+
+	private func stopAsking() {
+		generation += 1
+		nextAsk?.cancel()
+		asking?.cancel()
+		asking = nil
+	}
+
+	/// Forgets the board there is and asks for another at once.
+	private func startAfresh() {
+		stopAsking()
+		board = nil
+		answeredAt = nil
+		problem = nil
+		failures = 0
+		ask()
+	}
+
+	// MARK: - The place
+
+	/// Where the board is for: the one chosen, or else the nearest.
+	var place: Place { chosenPlace ?? nearestPlace }
+
+	private var nearestPlace: Place {
+		if case .found(let place, _) = nearest.state { return place }
+		// Until macOS says where the Mac is, the last answer is the best guess.
+		return UserDefaults.standard.string(forKey: "nearestPlace").flatMap(Place.init) ?? .home
+	}
+
+	/// What the window says about the nearest place, when that is what the board is for.
+	var placeNote: String? {
+		guard chosenPlace == nil else { return nil }
+		switch nearest.state {
+		case .looking: return "Finding the nearest place."
+		case .found(let place, let miles):
+			return "\(place.rawValue) is the nearest, " + (miles < 1 ? "less than a mile away." : miles == 1 ? "a mile away." : "\(Int(miles)) miles away.")
+		case .denied:
+			return "Train Tracker isn't allowed to see where this Mac is, so this is \(place.rawValue). Allow it in System Settings, Privacy & Security, Location Services, or choose a place."
+		case .unknown: return "macOS couldn't work out where this Mac is, so this is \(place.rawValue)."
+		}
+	}
+
+	private func nearestChanged() {
+		if case .found(let place, _) = nearest.state {
+			UserDefaults.standard.set(place.rawValue, forKey: "nearestPlace")
+		}
+		objectWillChange.send()
+		if place != shownPlace { showPlace() }
+	}
+
+	private func showPlace() {
+		shownPlace = place
+		log.notice("board is for \(self.place.rawValue, privacy: .public)")
+		startAfresh()
 	}
 
 	private func networkChanged(usable: Bool, network: String) {
-		guard network != lastNetwork else { return }
+		guard network != lastNetwork || usable != online else { return }
+		let first = lastNetwork == nil // the network there was when the app started
 		lastNetwork = network
+		online = usable
+		guard !first else { return render() }
 		log.notice("network changed")
-		guard usable, !asleep, !connected else { return }
-		// Drop a try that is still waiting on the old network.
-		generation += 1
-		client?.stop()
-		client = nil
+		guard usable, !asleep else { return render() }
+		// Drop a try that is still waiting on the old network, and look
+		// where the Mac is: a new network often means a new place.
+		stopAsking()
 		failures = 0
-		connect()
+		ask()
+		if chosenPlace == nil { nearest.look() }
 	}
 
-	// The connection is dropped while nobody can see the board, so the
-	// backend's 5-second publishes don't keep a sleeping Mac busy.
+	// Nothing is asked while nobody can see the board.
 	private func sleep() {
 		guard !asleep else { return }
-		log.notice("asleep: disconnecting")
+		log.notice("asleep: not asking")
 		asleep = true
 		ticker?.invalidate()
 		ticker = nil
-		retry?.cancel()
-		generation += 1
-		client?.stop()
-		client = nil
-		connected = false
-		lastDataAt = nil
+		stopAsking()
+		answeredAt = nil
 	}
 
 	private func wake() {
 		guard asleep else { return }
-		log.notice("awake: reconnecting")
+		log.notice("awake: asking again")
 		asleep = false
 		startTicking()
 		failures = 0
+		problem = nil
 		quietUntil = Date().addingTimeInterval(Self.quietSeconds)
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds + 0.1) { [weak self] in
 			MainActor.assumeIsolated { self?.render() }
 		}
-		connect()
+		ask()
+		if chosenPlace == nil { nearest.look() }
 	}
 
 	// MARK: - What to show
@@ -310,40 +363,31 @@ final class BoardModel: ObservableObject {
 		guard !asleep else { return }
 		let now = Date()
 		let next: Snapshot
-		if board == nil {
-			next = Snapshot(link: .offline, rows: [], status: "This build has no segment layout. Build it again.")
-		} else if broker.host.isEmpty {
-			next = Snapshot(link: .offline, rows: [], status: "No broker set. Enter where it is in Settings.")
-		} else if connected {
-			if let lastDataAt, let rows = board?.rows() {
-				let sinceData = now.timeIntervalSince(lastDataAt)
-				if sinceData > Self.staleAfter {
-					let silence = sinceData < 90 ? "over 30 seconds" : "\(Int(sinceData / 60)) min"
-					next = Snapshot(link: .stale, rows: rows, status: "No update for \(silence). The tracker may have stopped.")
-				} else {
-					next = Snapshot(link: .live, rows: rows, status: "Live")
-				}
-			} else {
-				next = Snapshot(link: .connecting, rows: [], status: "Connected. Waiting for the first update.")
-			}
+		func nothing(_ link: Link, _ status: String) -> Snapshot { Snapshot(place: place, link: link, rows: [], status: status) }
+
+		if !server.isSet {
+			next = nothing(.offline, "Not set up yet. Enter the tracker's address and token in Settings.")
+		} else if let board, let answeredAt, now.timeIntervalSince(answeredAt) < Self.staleAfter, problem?.mayPass ?? true {
+			next = Snapshot(
+				place: place, link: board.live ? .live : .stale, rows: board.rows(),
+				status: board.live ? "Live" : "The tracker has stopped. These are the last positions it sent."
+			)
 		} else {
 			if now < quietUntil { return }
-			if cause == .blocked {
-				next = Snapshot(link: .offline, rows: [], status: "macOS is blocking Train Tracker from the local network. Allow it in System Settings, Privacy & Security, Local Network.")
-			} else if cause == .refused {
-				next = Snapshot(link: .offline, rows: [], status: "The broker refused the username or password. Correct them in Settings.")
-			} else if failures >= Self.attemptsBeforePausing {
-				hadConnection = false
-				next = Snapshot(link: .idle, rows: [], status: "Paused: the broker can't be reached from this network.")
-			} else if hadConnection {
-				next = Snapshot(link: .offline, rows: [], status: "Connection lost. Reconnecting.")
-			} else {
-				next = Snapshot(link: .connecting, rows: [], status: "Connecting")
+			switch problem {
+			case nil: next = nothing(.connecting, "Connecting")
+			case _ where !online: next = nothing(.idle, "Paused: no internet connection.")
+			case .unreachable where failures < Self.triesBeforePausing: next = nothing(.connecting, "Can't reach the tracker. Trying again.")
+			case .unreachable: next = nothing(.idle, "Paused: the tracker can't be reached.")
+			case .refused: next = nothing(.offline, "The tracker refused the token. Correct it in Settings.")
+			case .notATracker: next = nothing(.offline, "No tracker answers at that address. Check it in Settings, and that the server has a token set.")
+			case .serverError(let code): next = nothing(.offline, "The tracker's server is in trouble (error \(code)). Trying again.")
+			case .tracker(let words): next = nothing(.offline, words)
 			}
 		}
 		if next != snapshot {
 			snapshot = next
-			log.notice("board: \(next.link.rawValue, privacy: .public), \(next.rows.isEmpty ? next.status : next.rows.headline(), privacy: .public)")
+			log.notice("board: \(next.link.rawValue, privacy: .public), \(next.rows.isEmpty ? next.status : next.rows.headline(at: next.place), privacy: .public)")
 		}
 		push()
 		if showsInMenuBar, menuBar == .needsClick || renewalDue { startBehindTheScenes() }
@@ -422,7 +466,7 @@ final class BoardModel: ObservableObject {
 		lastStartAt = Date()
 		do {
 			let started = try Activity.request(
-				attributes: BoardAttributes(station: "Desborough"),
+				attributes: BoardAttributes(station: place.rawValue),
 				content: ActivityContent(state: snapshot.content, staleDate: Date().addingTimeInterval(Self.staleIfSilentFor)),
 				pushType: nil
 			)
@@ -510,5 +554,15 @@ final class BoardModel: ObservableObject {
 			loginError = error.localizedDescription
 		}
 		opensAtLogin = SMAppService.mainApp.status == .enabled
+	}
+}
+
+private extension TrackerServer.Problem {
+	/// Worth another try soon, unlike a wrong address or token.
+	var mayPass: Bool {
+		switch self {
+		case .unreachable, .serverError, .tracker: true
+		case .refused, .notATracker: false
+		}
 	}
 }

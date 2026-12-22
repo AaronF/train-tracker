@@ -528,6 +528,10 @@ def build_info_payload(segments: dict[str, Any], info: "train_info.TrainInfo") -
             described = info.describe(headcode)
             if not described:
                 continue
+            # `due` is the time past Desborough; this is the same for the stations.
+            times = info.times(headcode)
+            if times:
+                described["at"] = times
             stops = info.stops(headcode)
             if stops:
                 described["stops"] = mark_stops(stops, seg["name"], index[seg_id], places.get(seg["name"], {}))

@@ -14,7 +14,7 @@ This project has 2 runtime parts:
 - `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines as a track diagram
 - `web/map.html` + `web/assets/dist/js/map.js` show the same trains on a map (see [Map](#map))
 
-`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, stops, booked time past Desborough and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
+`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, stops, booked times at each place and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
 
 ## Setup
 
@@ -80,7 +80,7 @@ Open:
 
 ## Asking Claude about the trains
 
-The web server has an MCP endpoint, `/mcp`, so a Claude chat on any device can answer "what's that train?", "what went past at 3am?", "when is Desborough busiest?" and "anything unusual this week?". The tools are in `mcp_server.py` and only read: live trains from the MQTT broker, and the rest from `passings.db`.
+The web server has an MCP endpoint, `/mcp`, so a Claude chat on any device can answer "what's that train?", "what went past at 3am?", "when is Desborough busiest?" and "anything unusual this week?". The tools are in `mcp_server.py` and only read: live trains from the MQTT broker, and the rest from `passings.db`. The [Mac app](#mac-app) gets its board from the same endpoint.
 
 Claude calls connectors from Anthropic's servers, so `/mcp` has to be on the internet. It is off until you set it up:
 
@@ -115,18 +115,21 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 ## Mac app
 
-`macos/` is a small app that shows the Desborough board in the Mac's menu bar as a Live Activity (macOS 27.3 or later). The menu bar shows a train and a few characters: `Passing`, the time the next train is due, or its headcode. Click it for the full board. Like the Android app it connects straight to the MQTT broker (port `1883`) and does not need the web server.
+`macos/` is a small app that shows a departure board in the Mac's menu bar as a Live Activity (macOS 27.3 or later). The menu bar shows a train and a few characters: `Passing`, `Calling`, the time the next train is due, or its headcode. Click it for the full board.
 
-- It only shows trains at home. Where the broker can't be reached the board says it is paused, and the app looks again every minute and whenever the network changes.
-- It disconnects and stops its timer while the Mac or its display is asleep. The topics are retained, so the board is current again a moment after waking.
-- To save battery the board is only redrawn when it changes, or every 5 minutes to show it is still looked after, and repeats of the same message from the backend are skipped. If the app crashes, the board it leaves in the menu bar says it is waiting for Train Tracker after about 11 minutes.
+It asks the tracker's `/mcp` endpoint (see [Asking Claude about the trains](#asking-claude-about-the-trains)) for the board, so it works on any Mac with internet, at home or away. `/mcp` has to be set up first.
+
+- The tracker's address and token are entered in the app: Train Tracker > Settings (⌘,), or "Tracker Settings…" in its window. They are the same two as for the connector in Claude. They are kept in the app's preferences on this Mac, the token included.
+- The board is for the nearest of the tracker's five places: Wellingborough, Kettering, Desborough, Market Harborough or Corby. To use one all the time, choose it under "Trains at" in the app's window.
+- To find the nearest, macOS asks whether Train Tracker may use your location. The app looks when it starts, when the Mac wakes and when the network changes. The position is used on the Mac and forgotten: the server is only told the place's name. Without permission the board is for the last place found, or Desborough.
+- The server works out which trains are heading for a place and when they are due there. Desborough's times are estimated, as no train is booked there; the other four come from the timetable. A train with no known timetable shows how many segments away it is.
+- It asks every 15 seconds, and not at all while the Mac or its display is asleep. Without internet the board says it is paused, and the app tries again every minute and whenever the network changes.
+- To save battery the board is only redrawn when it changes, or every 5 minutes to show it is still looked after. If the app crashes, the board it leaves in the menu bar says it is waiting for Train Tracker after about 11 minutes.
 - macOS only starts a Live Activity for an app with a window on screen, and ends every one after 8 hours. So the app keeps one board up for as long as it runs and replaces it every 7½ hours. It usually has no window open then, so for that moment it puts a clear one-point window in the corner of the screen. Nothing is seen and the app you are using keeps the keyboard. If macOS still refuses, the app's window says so, and opening it tries again.
 - Closing the window leaves the board in the menu bar. Quit the app (⌘Q with its window open), or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac, with no window.
-- The broker's address, port, username and password are entered in the app: Train Tracker > Settings (⌘,), or "Broker Settings…" in its window. Nothing is read from `.env`, so the app holds no login until you give it one. They are kept in the app's preferences on this Mac, the password included.
-- The first time it connects, macOS asks whether Train Tracker may find devices on the local network. Allow it, or the board can't reach the broker.
-- The app is signed to run on this Mac only, so each newly installed build is a stranger to macOS and it asks about the local network again. That is also why the password is not in the keychain: macOS asked for the Mac's password every time the app read its own item.
+- The app is signed without an Apple developer account, so each newly installed build is a stranger to macOS and it asks about your location again. That is also why the token is not in the keychain: macOS asked for the Mac's password every time the app read its own item.
 - It is a menu bar app: it is in the Dock only while one of its windows is open, unless "Keep Train Tracker in the Dock" is on. To get the window back, open the app again or click the board that drops down from the menu bar.
-- The board logic in `macos/Board/Board.swift` is a port of `Board.kt` in the Android app, which is a port of the board in `web/assets/src/js/main.js`. Keep the three in step.
+- The rows and their wording in `macos/Board/Board.swift` match the board in `web/assets/src/js/main.js` and `Board.kt` in the Android app. Keep the three in step, and `Board.swift` with `get_trains_now` in `mcp_server.py`, which it reads.
 
 Build and install (needs Xcode 27.3 or later):
 
@@ -136,13 +139,15 @@ macos/install.sh
 
 That builds the app, moves it to `/Applications` and opens it. Keep to one copy of the app: with a second (one left in a build folder, say) macOS can load the board from the wrong one and then takes it down.
 
-Tests of the board logic and the MQTT reader, which run without Xcode's project:
+To put it on another Mac without Xcode, copy `TrainTracker.app` from `/Applications` to the same folder there. macOS blocks it the first time you open it; allow it in System Settings > Privacy & Security, with "Open Anyway". Then enter the address and token.
+
+Tests of the board, the nearest place and the reading of the tracker's answers, which run without Xcode's project:
 
 ```bash
 cd macos && swift test
 ```
 
-The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity` and `Shared` are synchronised, so a new Swift file in one of them needs no change to the project. `Config/embed.sh` copies the font, `web/segments.json` and the icon into the app at build time.
+The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity` and `Shared` are synchronised, so a new Swift file in one of them needs no change to the project. `Config/embed.sh` copies the font and the icon into the app at build time.
 
 ## Busy times
 

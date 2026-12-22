@@ -192,14 +192,12 @@
 				"$(SRCROOT)/Config/embed.sh",
 				"$(SRCROOT)/../android/app/src/main/assets/doto.ttf",
 				"$(SRCROOT)/../android/app/src/main/assets/doto-OFL.txt",
-				"$(SRCROOT)/../web/segments.json",
 				"$(SRCROOT)/../web/icon.png",
 			);
 			name = "Embed board files";
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/doto.ttf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/doto-OFL.txt",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/segments.json",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AppIcon.icns",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -327,7 +325,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/BoardActivity.entitlements;
 				INFOPLIST_FILE = "Config/BoardActivity-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Desborough board";
+				INFOPLIST_KEY_CFBundleDisplayName = "Train board";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks @executable_path/../../../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.aaronf.traintracker.mac.BoardActivity;
 				SKIP_INSTALL = YES;
@@ -339,7 +337,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/BoardActivity.entitlements;
 				INFOPLIST_FILE = "Config/BoardActivity-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Desborough board";
+				INFOPLIST_KEY_CFBundleDisplayName = "Train board";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks @executable_path/../../../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.aaronf.traintracker.mac.BoardActivity;
 				SKIP_INSTALL = YES;

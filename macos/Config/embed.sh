@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copies into the bundle being built the things that are kept elsewhere in the
 # repo, so each has one home: the Doto font (android/), and for the app the
-# segment layout (web/) and the icon (web/).
+# icon (web/).
 # Run by the "Embed board files" build phase of both targets.
 set -eu
 
@@ -13,8 +13,6 @@ cp "$ROOT/android/app/src/main/assets/doto.ttf" "$OUT/doto.ttf"
 cp "$ROOT/android/app/src/main/assets/doto-OFL.txt" "$OUT/doto-OFL.txt"
 
 [ "${1:-}" = app ] || exit 0
-
-cp "$ROOT/web/segments.json" "$OUT/segments.json"
 
 # The app's icon is the 512-pixel one the Unraid page uses.
 # Built in a temporary folder: the build's sandbox lets a script write only

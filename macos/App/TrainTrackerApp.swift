@@ -114,7 +114,7 @@ struct TrainTrackerApp: App {
 	// show one at launch. A SwiftUI Window scene always would.
 	var body: some Scene {
 		Settings {
-			BrokerSettings(model: delegate.model)
+			ServerSettings(model: delegate.model)
 		}
 	}
 }
@@ -125,7 +125,7 @@ private struct BoardWindow: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 16) {
 			VStack(alignment: .leading, spacing: 10) {
-				Text("Desborough")
+				Text(model.snapshot.place.rawValue)
 					.font(Look.font(15))
 					.foregroundStyle(Look.amber.opacity(0.7))
 				BoardTable(state: model.snapshot.content, size: 15)
@@ -133,6 +133,18 @@ private struct BoardWindow: View {
 			.padding(16)
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.background(Look.board, in: RoundedRectangle(cornerRadius: 12))
+
+			VStack(alignment: .leading, spacing: 6) {
+				Picker("Trains at", selection: $model.chosenPlace) {
+					Text("Nearest place").tag(Place?.none)
+					Divider()
+					ForEach(Place.allCases, id: \.self) { Text($0.rawValue).tag(Place?.some($0)) }
+				}
+				.fixedSize()
+				if let note = model.placeNote {
+					Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+				}
+			}
 
 			VStack(alignment: .leading, spacing: 6) {
 				Toggle("Show the board in the menu bar", isOn: $model.showsInMenuBar)
@@ -158,7 +170,7 @@ private struct BoardWindow: View {
 
 			HStack {
 				Spacer()
-				SettingsLink { Text("Broker Settings…") }
+				SettingsLink { Text("Tracker Settings…") }
 			}
 		}
 		.padding(20)

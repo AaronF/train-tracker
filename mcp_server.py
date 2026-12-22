@@ -4,8 +4,10 @@ app.py serves these at POST /mcp (see "Asking Claude about the trains" in the
 README). Claude calls connectors from Anthropic's servers, so that one path is
 on the internet, through a Cloudflare Tunnel, behind a token.
 
-The live tool listens to the MQTT broker for a few seconds; the others read
-passings.db, as the /busy and /unusual pages do.
+The live tool listens to the MQTT broker; the others read passings.db, as the
+/busy and /unusual pages do. The Mac app uses the live tool too: its board is
+drawn from what get_trains_now returns (macos/Board/Board.swift), so keep the
+two in step.
 
 The protocol is written out rather than pulled in as an SDK: it needs four
 methods (initialize, ping, tools/list, tools/call).
@@ -19,6 +21,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -56,8 +59,8 @@ locomotive on its own), and headcodes are reused, so one is only unique with \
 its date and time. Origin and destination come from the timetables of East \
 Midlands Railway and freight only; a train without them was not matched, which \
 is common for freight and other operators. "late" is minutes at the last \
-report, negative if early. "due" is the booked time past Desborough, estimated \
-from the places either side. The log has gaps when the tracker or the feed was \
+report, negative if early. "due" is the booked time at the place asked about; \
+at Desborough it is estimated from the places either side. The log has gaps when the tracker or the feed was \
 down: check the hours recorded before saying no trains ran. All times are UK \
 local time, dates YYYY-MM-DD."""
 
@@ -73,11 +76,13 @@ TOOLS = [
         "description": (
             "Every train on these lines right now: headcode, kind, where it is, which way it is "
             "going, and its origin, destination, stops and lateness when known. Use it for 'what "
-            "is that train' and 'what is coming next'. segments_to_desborough counts signal "
-            "sections still to go (0 is passing now; absent if it is not heading there). Takes up "
-            "to 8 seconds. If live is false the positions may be old; say so."
+            "is that train' and 'what is coming next', at Desborough or any other place. "
+            "segments_to_go counts signal sections still to go to that place (0 is there now; "
+            "absent if it is not heading there), due and expected are its times there, and "
+            "calls_here says whether it stops. Takes up to 8 seconds. If live is false the "
+            "positions may be old; say so."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {"type": "object", "properties": {"place": _PLACE}, "additionalProperties": False},
     },
     {
         "name": "find_trains",
@@ -136,7 +141,7 @@ TOOLS = [
 
 
 def _server_info() -> dict[str, Any]:
-    info: dict[str, Any] = {"name": "train-tracker", "title": "Train Tracker", "version": "1.0.0"}
+    info: dict[str, Any] = {"name": "train-tracker", "title": "Train Tracker", "version": "1.1.0"}
     # Claude takes an icon only inline, as a PNG of 64-128 px under 10 KB.
     try:
         png = (Path(__file__).parent / "web" / "mcp-icon.png").read_bytes()
@@ -159,71 +164,116 @@ class UnknownTool(Exception):
 
 # --- Live trains --------------------------------------------------------------
 
-def read_live(wait: float = LIVE_WAIT_SECONDS) -> dict[str, Any]:
-    """{segments, info, live} from the broker.
+class LiveFeed:
+    """The broker's latest, kept while somebody is asking.
+
+    The Mac app asks every few seconds, so the connection is held between
+    questions and dropped after IDLE_SECONDS without one.
 
     The topics are retained, so the broker answers at once even if the backend
-    died hours ago. Only a message sent while we listen shows it is running,
-    so wait for one per line; without them, `live` is False.
+    died hours ago. Only a message sent while we listen shows it is running:
+    `live` is True when one has come for every line in the last FRESH_SECONDS.
     """
-    host = os.getenv("MQTT_HOST")
-    if not host:
-        raise ToolError("The tracker has no MQTT broker configured, so there is no live data.")
-    segments: dict[str, Any] = {}
-    info: dict[str, Any] = {}
-    fresh: set[str] = set()
-    failed: list[str] = []
-    done = threading.Event()
 
-    def on_connect(client: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _properties: Any = None) -> None:
-        if reason_code != 0:
-            failed.append(str(reason_code))
-            done.set()
+    IDLE_SECONDS = 120
+    FRESH_SECONDS = 20
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._client: Optional[mqtt.Client] = None
+        self._started = self._used = 0.0
+        self._reset()
+
+    def _reset(self) -> None:
+        self._segments: dict[str, Any] = {}
+        self._info: dict[str, Any] = {}
+        self._heard: dict[str, float] = {}  # line -> when it last sent something new
+        self._refused: Optional[str] = None
+
+    def read(self, wait: float = LIVE_WAIT_SECONDS) -> dict[str, Any]:
+        """{segments, info, live}. Waits for fresh news only just after connecting."""
+        with self._changed:
+            self._used = time.monotonic()
+            if self._client is None:
+                self._start()
+            left = self._started + wait - time.monotonic()
+            self._changed.wait_for(lambda: self._refused or self._fresh(), max(0, left))
+            if self._refused:
+                logging.warning("mcp_mqtt_refused reason=%s", self._refused)
+                self._stop()
+                raise ToolError("The MQTT broker refused the tracker's login, so there is no live data.")
+            return {"segments": dict(self._segments), "info": dict(self._info), "live": self._fresh()}
+
+    def _fresh(self) -> bool:
+        since = time.monotonic() - self.FRESH_SECONDS
+        return all(self._heard.get(line, float("-inf")) > since for line in LINE_NAMES)
+
+    def _start(self) -> None:
+        host = os.getenv("MQTT_HOST")
+        if not host:
+            raise ToolError("The tracker has no MQTT broker configured, so there is no live data.")
+        self._reset()
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+            client.username_pw_set(os.getenv("MQTT_USERNAME"), os.getenv("MQTT_PASSWORD"))
+        client.on_connect = self._on_connect
+        client.on_message = self._on_message
+        client.connect_timeout = 5
+        try:
+            client.connect(host, int(os.getenv("MQTT_PORT", "1883")))
+        except OSError as exc:
+            logging.warning("mcp_mqtt_failed error=%s", exc)
+            raise ToolError("The tracker could not reach its MQTT broker, so there is no live data.")
+        self._client, self._started = client, time.monotonic()
+        client.loop_start()  # reconnects by itself if the connection drops
+
+    def _stop(self) -> None:
+        # Not loop_stop(): that waits for the network thread, which may be
+        # waiting for our lock. The thread ends by itself once disconnected.
+        if self._client is not None:
+            self._client.disconnect()
+            self._client = None
+
+    def _on_connect(self, client: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _properties: Any = None) -> None:
+        if reason_code == 0:
+            client.subscribe([("trains/info", 0), ("trains/segments/+", 0)])
             return
-        client.subscribe([("trains/info", 0), ("trains/segments/+", 0)])
+        with self._changed:
+            if client is self._client:
+                self._refused = str(reason_code)
+                self._changed.notify_all()
 
-    def on_message(_client: mqtt.Client, _userdata: Any, message: mqtt.MQTTMessage) -> None:
+    def _on_message(self, client: mqtt.Client, _userdata: Any, message: mqtt.MQTTMessage) -> None:
         try:
             data = json.loads(message.payload)
         except ValueError:
             return
         if not isinstance(data, dict):
             return
-        if message.topic == "trains/info":
-            info.clear()
-            info.update(data)
-            return
-        segments.update(data)
-        if not message.retain:
-            fresh.add(message.topic.rsplit("/", 1)[-1])
-            if fresh >= set(LINE_NAMES):
-                done.set()
-
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-    if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
-        client.username_pw_set(os.getenv("MQTT_USERNAME"), os.getenv("MQTT_PASSWORD"))
-    client.on_connect = on_connect
-    client.on_message = on_message
-    client.connect_timeout = 5
-    try:
-        client.connect(host, int(os.getenv("MQTT_PORT", "1883")))
-    except OSError as exc:
-        logging.warning("mcp_mqtt_failed error=%s", exc)
-        raise ToolError("The tracker could not reach its MQTT broker, so there is no live data.")
-    client.loop_start()
-    try:
-        done.wait(wait)
-    finally:
-        client.disconnect()
-        client.loop_stop()  # joins the network thread, so nothing changes below
-    if failed:
-        logging.warning("mcp_mqtt_refused reason=%s", failed[0])
-        raise ToolError("The MQTT broker refused the tracker's login, so there is no live data.")
-    return {"segments": segments, "info": info, "live": fresh >= set(LINE_NAMES)}
+        with self._changed:
+            if client is not self._client:
+                return  # one already given up
+            if time.monotonic() - self._used > self.IDLE_SECONDS:
+                self._stop()
+                return
+            if message.topic == "trains/info":
+                self._info = data
+                return
+            self._segments.update(data)
+            if not message.retain:
+                self._heard[message.topic.rsplit("/", 1)[-1]] = time.monotonic()
+                self._changed.notify_all()
 
 
-def _layout() -> dict[str, dict[str, Any]]:
-    """SEGxx -> line, location and segments to Desborough (None if the line never gets there).
+FEED = LiveFeed()
+
+
+def read_live() -> dict[str, Any]:
+    return FEED.read()
+
+
+def _layout(place: str) -> dict[str, dict[str, Any]]:
+    """SEGxx -> line, location and segments to `place` (None if the line never gets there).
 
     The locations are worded as locateSegments in lib/tracker.js words them.
     """
@@ -233,7 +283,7 @@ def _layout() -> dict[str, dict[str, Any]]:
     layout = {}
     for line, segs in by_line.items():
         at = [next((p for p, berth in PLACES[line].items() if berth in signals), None) for _, signals in segs]
-        home = at.index(HOME) if HOME in at else None
+        target = at.index(place) if place in at else None
         for i, (seg_id, _) in enumerate(segs):
             before = next((p for p in reversed(at[:i]) if p), None)
             after = next((p for p in at[i + 1:] if p), None)
@@ -243,17 +293,31 @@ def _layout() -> dict[str, dict[str, Any]]:
                 location = f"Between {before} and {after}"
             else:
                 location = f"South of {after}" if after else f"North of {before}"
-            to_home = None if home is None else home - i if DIRECTIONS[line] == "down" else i - home
-            layout[seg_id] = {"line": line, "location": location, "to_home": to_home}
+            to_go = None if target is None else target - i if DIRECTIONS[line] == "down" else i - target
+            layout[seg_id] = {"line": line, "location": location, "to_go": to_go}
     return layout
 
 
-def trains_now() -> dict[str, Any]:
+def _plus_minutes(clock: str, minutes: int) -> str:
+    total = (int(clock[:2]) * 60 + int(clock[3:]) + minutes) % (24 * 60)
+    return f"{total // 60:02}:{total % 60:02}"
+
+
+def trains_now(args: dict[str, Any]) -> dict[str, Any]:
+    place = _choice(args, "place", PLACE_ORDER, HOME)
     state = read_live()
     trains = []
-    for seg_id, where in _layout().items():
+    for seg_id, where in _layout(place).items():
         for headcode in (state["segments"].get(seg_id) or {}).get("trains") or []:
-            info = state["info"].get(headcode) or {}
+            info = dict(state["info"].get(headcode) or {})
+            at = info.pop("at", None) or {}
+            if place != HOME:  # `due` and `expected` come as the times past Desborough
+                info.pop("due", None)
+                info.pop("expected", None)
+                if at.get(place):
+                    info["due"] = at[place]
+                    if isinstance(info.get("late"), int):
+                        info["expected"] = _plus_minutes(at[place], info["late"])
             train = {
                 "headcode": headcode,
                 "kind": KINDS.get(headcode[:1], "other"),
@@ -262,13 +326,15 @@ def trains_now() -> dict[str, Any]:
                 "direction": HEADING[DIRECTIONS[where["line"]]],
                 **info,
             }
-            # As on the departure board: a train whose timetable is known but has
-            # no time past Desborough turns off for Corby.
-            to_home = where["to_home"]
-            if to_home == 0 or (to_home is not None and to_home > 0 and (not info.get("to") or info.get("due"))):
-                train["segments_to_desborough"] = to_home
+            # A train whose timetable is known but has no time at this place
+            # turns off or ends before it, as Corby trains do before Desborough.
+            to_go = where["to_go"]
+            if to_go == 0 or (to_go is not None and to_go > 0 and (not info.get("to") or info.get("due"))):
+                train["segments_to_go"] = to_go
+                if info.get("stops"):
+                    train["calls_here"] = any(stop.get("name") == place for stop in info["stops"])
             trains.append(train)
-    result = {"now": _now().isoformat(timespec="seconds"), "live": state["live"], "trains": trains}
+    result = {"now": _now().isoformat(timespec="seconds"), "live": state["live"], "place": place, "trains": trains}
     if not state["live"]:
         result["note"] = ("The tracker's backend sent nothing while we listened. It has probably stopped, "
                           "so these are the last positions it sent, of unknown age.")
@@ -344,8 +410,8 @@ def find_trains(args: dict[str, Any]) -> dict[str, Any]:
         db.close()
 
     trains = []
-    for time, headcode, kind, way, line, operator, origin, destination, due, late in reversed(rows):
-        train = {"time": time, "headcode": headcode, "kind": kind, "direction": HEADING.get(way, way),
+    for when, headcode, kind, way, line, operator, origin, destination, due, late in reversed(rows):
+        train = {"time": when, "headcode": headcode, "kind": kind, "direction": HEADING.get(way, way),
                  "line": LINE_NAMES.get(line), "operator": operator, "from": origin, "to": destination,
                  "due": due, "late": late}
         trains.append({k: v for k, v in train.items() if v is not None})
@@ -397,7 +463,7 @@ def unusual_trains(args: dict[str, Any]) -> dict[str, Any]:
 
 def call_tool(name: Any, args: dict[str, Any]) -> dict[str, Any]:
     if name == "get_trains_now":
-        return trains_now()
+        return trains_now(args)
     if name == "find_trains":
         return find_trains(args)
     if name == "get_busy_times":

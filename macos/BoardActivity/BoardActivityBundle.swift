@@ -13,7 +13,7 @@ struct BoardActivityBundle: WidgetBundle {
 	}
 }
 
-/// The Desborough board as a Live Activity.
+/// The board as a Live Activity.
 ///
 /// On a Mac without a Dynamic Island the menu bar shows the two compact views
 /// side by side in a dark pill, and a click drops the banner view down under
@@ -22,7 +22,7 @@ struct BoardLiveActivity: Widget {
 	var body: some WidgetConfiguration {
 		ActivityConfiguration(for: BoardAttributes.self) { context in
 			VStack(alignment: .leading, spacing: 8) {
-				Text(context.attributes.station)
+				Text(context.state.station ?? context.attributes.station)
 					.font(Look.font(13))
 					.foregroundStyle(Look.amber.opacity(0.7))
 				BoardTable(state: context.state, stale: context.isStale)
@@ -55,7 +55,7 @@ struct BoardLiveActivity: Widget {
 	}
 }
 
-/// A train, lit green while one is passing and amber while the board is live.
+/// A train, lit green while one is there and amber while the board is live.
 private struct TrainMark: View {
 	let state: BoardAttributes.ContentState
 	let stale: Bool
@@ -72,7 +72,7 @@ private struct TrainMark: View {
 	}
 }
 
-/// The few characters beside the train: "Passing", a time or a headcode.
+/// The few characters beside the train: "Passing", "Calling", a time or a headcode.
 private struct Chip: View {
 	let state: BoardAttributes.ContentState
 	let stale: Bool

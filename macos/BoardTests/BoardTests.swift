@@ -2,104 +2,68 @@ import Foundation
 import Testing
 @testable import Board
 
-// Ported from android/.../BoardTest.kt. Keep the two in step.
+// The rows and wording match android/.../BoardTest.kt. Which trains are heading
+// for a place, and their times there, are the server's work: tests/test_mcp.py.
 
-// The real layout, so a regrouping of segments.json that moves Desborough
-// shows up here.
-private func board() throws -> Board {
-	let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../web/segments.json")
-	return try Board(segmentsJSON: String(contentsOf: file, encoding: .utf8))
+private func board(_ trains: Train...) -> Board {
+	Board(place: "Desborough", live: true, trains: trains)
 }
 
-private func seg(_ id: String, _ headcode: String) -> String {
-	#"{"\#(id)": {"trains": ["\#(headcode)"]}}"#
-}
-
-@Test func emptyBoardSaysSo() throws {
-	#expect(try board().rows() == [
+@Test func emptyBoardSaysSo() {
+	let rows = board().rows()
+	#expect(rows == [
 		BoardRow("Now", nil, "No train passing", ""),
 		BoardRow("1st", nil, "No train approaching", ""),
 	])
-	#expect(try board().rows().headline() == "No trains near Desborough")
-	#expect(try board().rows().chip() == nil)
+	#expect(rows.headline(at: .desborough) == "No trains near Desborough")
+	#expect(rows.headline(at: .marketHarborough) == "No trains near Market Harborough")
+	#expect(rows.chip() == nil)
 }
 
-@Test func approachingTrainShowsItsServiceAndDueTime() throws {
-	// A real capture: 1D61 northbound three segments short of Desborough,
-	// 1H50 southbound and long past it.
-	var board = try board()
-	let northbound = board.apply(topic: "trains/segments/line_1", payload: seg("SEG07", "1D61"))
-	let southbound = board.apply(topic: "trains/segments/line_2", payload: seg("SEG16", "1H50"))
-	let details = board.apply(
-		topic: "trains/info",
-		payload: #"""
-		{"1D61": {"from": "London St Pancras", "to": "Nottingham", "due": "18:01", "expected": "18:01", "late": 0},
-		 "1H50": {"from": "Corby", "to": "London St Pancras", "late": 0}}
-		"""#
-	)
-	#expect(northbound && southbound)
-	#expect(!details)
-
-	let rows = board.rows()
+@Test func approachingTrainShowsItsServiceAndDueTime() {
+	let rows = board(
+		Train(headcode: "1D61", from: "London St Pancras", to: "Nottingham", due: "18:01", expected: "18:01", late: 0, segmentsToGo: 3),
+		Train(headcode: "1H50", from: "Corby", to: "London St Pancras", late: 0)
+	).rows()
 	#expect(rows == [
 		BoardRow("Now", nil, "No train passing", ""),
 		BoardRow("1st", "1D61", "London St Pancras to Nottingham", "Due 18:01"),
 	])
-	#expect(rows.headline() == "Next: 1D61, due 18:01")
+	#expect(rows.headline(at: .desborough) == "Next: 1D61, due 18:01")
 	#expect(rows.chip() == "18:01")
 }
 
-@Test func lateTrainShowsItsExpectedTime() throws {
-	var board = try board()
-	board.apply(topic: "trains/segments/line_1", payload: seg("SEG07", "1D61"))
-	board.apply(topic: "trains/info", payload: #"{"1D61": {"from": "A", "to": "B", "due": "18:01", "expected": "18:05", "late": 4}}"#)
-	#expect(board.rows().last?.status == "Exp 18:05")
+@Test func lateTrainShowsItsExpectedTimeAndAnEarlyOneIsDueThen() {
+	#expect(board(Train(headcode: "1D61", to: "B", due: "18:01", expected: "18:05", late: 4, segmentsToGo: 3)).rows().last?.status == "Exp 18:05")
+	#expect(board(Train(headcode: "1D61", to: "B", due: "18:01", expected: "17:59", late: -2, segmentsToGo: 3)).rows().last?.status == "Due 17:59")
+	#expect(board(Train(headcode: "1D61", to: "B", due: "18:01", segmentsToGo: 3)).rows().last?.status == "Due 18:01")
 }
 
-@Test func passingTrainsComeFirstFromEitherDirection() throws {
-	var board = try board()
-	board.apply(topic: "trains/segments/line_1", payload: #"{"SEG10": {"trains": ["1D61"]}, "SEG09": {"trains": ["6M21"]}}"#)
-	// Line 2 runs southbound, so a higher index is still on its way.
-	board.apply(topic: "trains/segments/line_2", payload: #"{"SEG24": {"trains": ["1C55"]}, "SEG27": {"trains": ["2L10"]}}"#)
-
-	let rows = board.rows()
+@Test func trainsThereComeFirstThenTheTwoClosest() {
+	let rows = board(
+		Train(headcode: "4F36", segmentsToGo: 5),
+		Train(headcode: "6M21", line: "Down Fast", segmentsToGo: 1),
+		Train(headcode: "1D61", segmentsToGo: 0),
+		Train(headcode: "1C55", segmentsToGo: 0),
+		Train(headcode: "2L10", segmentsToGo: 3)
+	).rows()
 	#expect(rows.map(\.position) == ["Now", "Now", "1st", "2nd"])
 	#expect(rows.map(\.headcode) == ["1D61", "1C55", "6M21", "2L10"])
 	#expect(rows.map(\.status) == ["Passing", "Passing", "1 segment", "3 segments"])
 	// With no schedule the row falls back to the class of train and its line.
 	#expect(rows[2].description == "Freight, up to 60 mph, Down Fast")
-	#expect(rows.headline() == "1D61 passing Desborough")
+	#expect(rows.headline(at: .desborough) == "1D61 passing Desborough")
 	#expect(rows.chip() == "Passing")
-	#expect(rows[2].line() == "1st  6M21  Freight, up to 60 mph, Down Fast  1 segment")
+	#expect(Array(rows[2...]).headline(at: .desborough) == "Next: 6M21, 1 segment away")
+	#expect(Array(rows[2...]).chip() == "6M21")
 }
 
-@Test func corbyTrainOnTheFastLineIsNotApproaching() throws {
-	// 1M19 is on the Down Fast south of Kettering but booked to Corby, so
-	// its schedule is known and has no time past Desborough. 6M21 behind it
-	// has no schedule at all and still counts.
-	var board = try board()
-	board.apply(topic: "trains/segments/line_1", payload: #"{"SEG05": {"trains": ["1M19"]}, "SEG03": {"trains": ["6M21"]}}"#)
-	board.apply(topic: "trains/info", payload: #"{"1M19": {"from": "London St Pancras", "to": "Corby", "late": 0}}"#)
-
-	let rows = board.rows()
-	#expect(rows.map(\.position) == ["Now", "1st"])
-	#expect(rows.last?.headcode == "6M21")
-}
-
-@Test func clearedSegmentLeavesTheBoard() throws {
-	var board = try board()
-	board.apply(topic: "trains/segments/line_1", payload: seg("SEG09", "6M21"))
-	board.apply(topic: "trains/segments/line_1", payload: #"{"SEG09": {"trains": []}}"#)
-	#expect(board.rows().last?.description == "No train approaching")
-}
-
-@Test func linesThatMissDesboroughAndBadPayloadsAreIgnored() throws {
-	var board = try board()
-	board.apply(topic: "trains/segments/line_3", payload: seg("SEG40", "1H52"))
-	let taken = board.apply(topic: "trains/segments/line_1", payload: "not json")
-	#expect(!taken)
-	#expect(board.rows().count == 2)
-	#expect([BoardRow("1st", "6M21", "x", "2 segments")].headline() == "Next: 6M21, 2 segments away")
+@Test func aTrainStoppedAtAStationIsCalling() {
+	let rows = board(Train(headcode: "1Y65", to: "Corby", segmentsToGo: 0, callsHere: true)).rows()
+	#expect(rows[0] == BoardRow("Now", "1Y65", "To Corby", "Calling", passing: true))
+	#expect(rows.headline(at: .kettering) == "1Y65 calling at Kettering")
+	#expect(rows.chip() == "Calling")
+	#expect(board(Train(headcode: "1D20", segmentsToGo: 0, callsHere: false)).rows()[0].status == "Passing")
 }
 
 @Test func trainTypeComesFromTheFirstDigit() {
@@ -107,8 +71,4 @@ private func seg(_ id: String, _ headcode: String) -> String {
 	#expect(trainType("0Z99") == "Light locomotive")
 	#expect(trainType("X096") == "Not a standard headcode")
 	#expect(trainType("1d61") == "Not a standard headcode")
-}
-
-@Test func boardListensOnlyToTheFastLinesAndTrainDetails() {
-	#expect(boardTopics == ["trains/segments/line_1", "trains/segments/line_2", "trains/info"])
 }

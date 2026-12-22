@@ -139,11 +139,12 @@ class Schedule:
     """One timetabled train, as much of it as the board needs."""
 
     __slots__ = ("uid", "stp", "start", "end", "days", "headcode", "atoc", "origin", "destination",
-                 "departs", "area_minutes", "home_minutes", "stops")
+                 "departs", "area_minutes", "home_minutes", "place_minutes", "stops")
 
     def __init__(self, uid: str, stp: str, start: dt.date, end: dt.date, days: str, headcode: str = "",
                  atoc: str = "", origin: str = "", destination: str = "", departs: Optional[int] = None,
                  area_minutes: Optional[int] = None, home_minutes: Optional[int] = None,
+                 place_minutes: Optional[dict[str, int]] = None,
                  stops: tuple[tuple[str, Optional[int], str], ...] = ()):
         self.uid = uid
         self.stp = stp  # C cancelled, N short-term new, O overlay, P permanent
@@ -157,6 +158,8 @@ class Schedule:
         self.departs = departs  # minutes after midnight at the origin
         self.area_minutes = area_minutes  # first booked time in our area
         self.home_minutes = home_minutes  # booked (estimated) time past Desborough
+        # The same at each station on the map it is booked through, stopping or not.
+        self.place_minutes = place_minutes or {}
         # Where it calls, in order: (name, minutes after midnight, where). `where`
         # is "before" or "after" our area, the place's name on the map for a
         # station in it, or "" for anywhere else in it.
@@ -285,8 +288,21 @@ class ScheduleStore:
             departs=parse_wtt_time(first.get("departure")),
             area_minutes=area_minutes,
             home_minutes=home_minutes,
+            place_minutes=self._place_minutes(timed),
             stops=self._stops(locations, names, area, in_area[0], in_area[-1]),
         )
+
+    @staticmethod
+    def _place_minutes(timed: dict[str, tuple[int, dict[str, Any]]]) -> dict[str, int]:
+        """When the train is booked at each of our stations: the public time if it has one."""
+        found = {}
+        for stanox, place in AREA_PLACES.items():
+            loc = timed.get(stanox, (0, {}))[1]
+            minutes = parse_wtt_time(loc.get("public_departure") or loc.get("pass") or loc.get("departure")
+                                     or loc.get("public_arrival") or loc.get("arrival"))
+            if minutes is not None:
+                found[place] = minutes
+        return found
 
     @staticmethod
     def _stops(locations: list[dict[str, Any]], names: dict[str, str], area: dict[str, str],
@@ -455,6 +471,13 @@ class TrainInfo:
         if match is None:
             return []
         return [{"name": name, "time": clock(minutes), "where": where} for name, minutes, where in match[0].stops]
+
+    def times(self, headcode: str, now: Optional[dt.datetime] = None) -> dict[str, str]:
+        """The booked time at each station on the map for the train showing this headcode."""
+        now = now or dt.datetime.now(tz=LONDON)
+        with self._lock:
+            match, _ = self._current(headcode, now)
+        return {place: clock(minutes) for place, minutes in match[0].place_minutes.items()} if match else {}
 
     def _current(self, headcode: str, now: dt.datetime) -> tuple[Optional[tuple[Schedule, dt.date]], Optional[tuple[int, str, float]]]:
         """The schedule and the latest lateness report for a headcode. Call with the lock held."""

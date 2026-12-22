@@ -19,8 +19,15 @@
 	</array>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Train Tracker reads the live board from the MQTT broker on your home network.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocationUsageDescription</key>
+	<string>Train Tracker shows the trains at the place nearest to you. Where you are stays on this Mac.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Train Tracker shows the trains at the place nearest to you. Where you are stays on this Mac.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 </dict>

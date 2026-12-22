@@ -97,6 +97,19 @@ def test_desborough_time_is_estimated_between_the_timing_points_either_side():
     assert store.by_uid["C3"][0].home_minutes is None  # turns off for Corby before Desborough
 
 
+def test_every_station_on_the_map_gets_a_time_whether_or_not_it_stops():
+    store = store_from(schedule("C1", "1D53", [
+        ("STPX", "dep", "1632", "1632"), ("KETR", "pass", "1721H"), ("MRKTHRB", "dep", "1733H", "1733"), ("NTNG", "arr", "1815", "1816")]))
+    info = ti.TrainInfo(store)
+    assert info.times("1D53", at("17:10")) == {"Kettering": "17:21", "Market Harborough": "17:33"}
+    assert info.times("9X99", at("17:10")) == {}
+    segments = wt.segment_maker.make_segments()
+    next(iter(segments.values()))["trains"].append("1D53")
+    info.times = lambda code, now=None, times=info.times: times(code, at("17:10"))
+    info.describe = lambda code, now=None, describe=info.describe: describe(code, at("17:10"))
+    assert wt.build_info_payload(segments, info)["1D53"]["at"] == {"Kettering": "17:21", "Market Harborough": "17:33"}
+
+
 # --- which schedule applies -----------------------------------------------
 
 def test_find_matches_headcode_near_its_booked_time():
