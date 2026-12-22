@@ -287,6 +287,11 @@ def test_a_train_in_a_station_is_here():
         ("London St Pancras", "passed"), ("Luton", "passed"), ("Wellingborough", "passed"), ("Kettering", "here"), ("Corby", "")]
 
 
+def test_a_train_ending_its_run_in_the_other_platform_has_passed_the_rest():
+    assert stops_when_in("3962") == [  # Corby, up slow
+        ("London St Pancras", "passed"), ("Luton", "passed"), ("Wellingborough", "passed"), ("Kettering", "passed"), ("Corby", "here")]
+
+
 def test_a_station_on_the_other_pair_of_lines_is_ahead_of_a_down_train():
     # Still on the down fast north of Wellingborough: Corby is only on the slow lines.
     assert stops_when_in("0042")[-2:] == [("Kettering", ""), ("Corby", "")]

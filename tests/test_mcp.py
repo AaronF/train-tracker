@@ -160,6 +160,25 @@ def test_trains_now_at_another_place(client, monkeypatch):
     assert "place must be one of" in call(client, "get_trains_now", place="Leicester")
 
 
+def test_a_train_on_the_wrong_line_goes_where_its_timetable_says(client, monkeypatch):
+    """1Y65 on 22 December 2026, at the end of its run in Corby's southbound platform."""
+    to_corby = {"from": "London St Pancras", "to": "Corby", "late": 2,
+                "at": {"Wellingborough": "23:47", "Kettering": "23:57", "Corby": "00:05"}}
+    where = {"berth": "3962"}
+    monkeypatch.setattr(mcp_server, "read_live", lambda: {
+        "live": True, "info": {"1Y65": to_corby}, "segments": {segment_with(where["berth"]): {"trains": ["1Y65"]}}})
+
+    def train(place):
+        [found] = call(client, "get_trains_now", place=place)["trains"]
+        return found["direction"], found.get("segments_to_go")
+
+    assert train("Kettering") == ("northbound", None)  # been and gone
+    assert train("Corby") == ("northbound", 0)
+    where["berth"] = "6058"  # northbound on the southbound line, south of Wellingborough
+    assert train("Wellingborough") == ("northbound", 2)
+    assert train("Kettering")[1] > 2
+
+
 def test_old_positions_are_not_passed_off_as_live(client, monkeypatch):
     monkeypatch.setattr(mcp_server, "read_live", lambda: {"live": False, "segments": {}, "info": {}})
     assert "stopped" in call(client, "get_trains_now")["note"]

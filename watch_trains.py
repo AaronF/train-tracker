@@ -497,8 +497,10 @@ def mark_stops(stops: list[dict[str, Any]], line: str, index: int, places: dict[
         else:
             marks.append(None)  # a stop in our area that isn't on the map
 
-    # Stops are in running order: everything up to the last one passed is passed.
-    last_passed = max((i for i, mark in enumerate(marks) if mark is True), default=-1)
+    # Stops are in running order: everything up to the last one passed, or
+    # short of the one it is at, is passed. (The line can't be relied on for
+    # that: a train from London can end its run in Corby's up platform.)
+    last_passed = max((i if mark is True else i - 1 for i, mark in enumerate(marks) if mark in (True, "here")), default=-1)
     marked = []
     for i, (stop, mark) in enumerate(zip(stops, marks)):
         item = {"name": stop["name"], "time": stop["time"]}
