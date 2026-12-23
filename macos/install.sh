@@ -16,8 +16,13 @@ xcodebuild -project TrainTracker.xcodeproj -scheme TrainTracker -configuration R
 pkill -x TrainTracker || true
 pkill -f 'TrainTracker.app/Contents/PlugIns/BoardActivity.appex' || true
 
+BUILT="$PWD/build/Build/Products/Release/TrainTracker.app"
 rm -rf "$DEST"
-mv build/Build/Products/Release/TrainTracker.app "$DEST"
+mv "$BUILT" "$DEST"
+# The build registered the app where it was built, and moving it doesn't undo
+# that. Left there, macOS can't tell which app the board belongs to and stops
+# drawing it.
+"$LSREGISTER" -u "$BUILT" >/dev/null 2>&1 || true
 for old in build/Build/Products/*/TrainTracker.app build/Build/Products/*/BoardActivity.appex; do
 	[ -e "$old" ] || continue
 	"$LSREGISTER" -u "$old" >/dev/null 2>&1 || true
