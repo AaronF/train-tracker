@@ -138,6 +138,21 @@ def load(path: Path, group: str = "all", place: str = HOME) -> dict[str, Any]:
     return dict(summarise(covered, trains), group=group, place=place, places=PLACE_ORDER)
 
 
+def recent(path: Path, place: str = HOME, limit: int = 20) -> list[dict[str, Any]]:
+    """The last trains recorded at a place, newest first. A train is saved up to 5 minutes after it passes."""
+    if not path.exists():
+        return []
+    db = _open(path)
+    try:
+        rows = db.execute("SELECT time, headcode, direction, origin, destination, late FROM passings"
+                          " WHERE place = ? ORDER BY ts DESC LIMIT ?", (place, limit)).fetchall()
+    except sqlite3.OperationalError:  # nothing saved yet, or a file from before every place was logged
+        return []
+    finally:
+        db.close()
+    return [dict(zip(("time", "headcode", "direction", "from", "to", "late"), row)) for row in rows]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("db", nargs="?", default="data/passings.db")

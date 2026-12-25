@@ -2,9 +2,9 @@
 <html lang="en" class="bg-panel font-sans text-ink">
 <head>
 	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 	<meta name="color-scheme" content="light dark">
-	<title>Train tracker</title>
+	<title>Desborough · Train tracker</title>
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 
 	<link rel="stylesheet" href="assets/dist/css/main.css">
@@ -12,60 +12,84 @@
 	<script src="assets/node_modules/mqtt/dist/mqtt.min.js"></script>
 	<script src="assets/dist/js/main.js"></script>
 </head>
-<body class="leading-[1.4]" data-state="connecting">
-	<main class="mx-auto max-w-304 px-4 pt-5 pb-8 wide:px-6 wide:pt-8 wide:pb-12">
-		<header class="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-b-2 border-ink pb-4">
-			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]">Wellingborough to Market Harborough and Corby</h1>
-			<div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-				<p class="flex items-center gap-2 text-[0.9375rem] text-muted tabular-nums" role="status">
-					<!-- One lamp of a colour-light signal: green live, yellow caution, red stopped. -->
-					<span class="grid size-4 flex-none place-items-center rounded-full bg-lamp before:size-2 before:rounded-full before:bg-aspect-yellow before:content-[''] in-data-[state=live]:before:bg-aspect-green in-data-[state=offline]:before:bg-aspect-red in-data-[state=error]:before:bg-aspect-red" aria-hidden="true"></span>
-					<span id="status_text">Connecting</span>
-				</p>
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="map">Map</a>
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="busy">Busy times</a>
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="unusual">Unusual trains</a>
-			</div>
+<body class="text-[0.9375rem] leading-[1.4]" data-state="connecting">
+	<div class="relative mx-auto max-w-320 px-4 pb-28 wide:px-[clamp(1rem,4vw,3.5rem)] wide:pb-12">
+		<!-- The same on every page. On a phone the menu is a bar along the bottom. -->
+		<header class="wide:flex wide:items-center wide:gap-8 wide:border-b-2 wide:border-ink">
+			<p class="flex items-center gap-2.5 text-[1.0625rem] font-bold max-wide:hidden"><img class="size-7" src="favicon.svg" alt="">Train tracker</p>
+			<nav class="site-nav" aria-label="Pages">
+				<a class="nav-link" href="/" aria-current="page">Live</a>
+				<a class="nav-link" href="busy">Busy times</a>
+				<a class="nav-link" href="unusual">Unusual</a>
+			</nav>
+			<p class="absolute top-5.5 right-4 wide:static wide:ml-auto flex items-center gap-2 text-muted tabular-nums max-wide:text-sm" role="status">
+				<!-- One lamp of a colour-light signal: green live, yellow caution, red stopped. -->
+				<span class="grid size-4 flex-none place-items-center rounded-full bg-lamp before:size-2 before:rounded-full before:bg-aspect-yellow before:content-[''] in-data-[state=live]:before:bg-aspect-green in-data-[state=offline]:before:bg-aspect-red in-data-[state=error]:before:bg-aspect-red" aria-hidden="true"></span>
+				<span><span id="status_text">Connecting</span><span class="max-wide:hidden" id="status_more"></span></span>
+			</p>
 		</header>
 
-		<section class="border-b border-rule py-6" id="desborough" hidden>
-			<h2 class="font-bold">Desborough</h2>
-			<!-- A platform departure board: trains passing now, then the next ones on
-			     their way, then the clock. Stays black and amber in both themes. -->
-			<div class="mt-3 rounded-md bg-board px-4 py-4 font-board text-[1.25rem] leading-[1.3] font-black text-led-amber wide:px-7 wide:py-5 wide:text-[1.75rem]">
-				<ol class="led board-rows grid gap-y-1" id="board_rows"></ol>
-				<p class="led mt-2 text-center text-[1.75rem] leading-none tabular-nums wide:text-[2.25rem]" id="board_clock"></p>
+		<main>
+			<section class="pt-4.5 wide:pt-6.5">
+				<div class="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
+					<h1 class="text-2xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-[1.75rem]">Desborough</h1>
+					<p class="text-[1.0625rem] text-muted max-wide:hidden" id="headline"></p>
+				</div>
+				<!-- What is wrong with the connection, where the header has no room to say. -->
+				<p class="mt-1 text-sm wide:hidden" id="status_notice" hidden></p>
+				<!-- A platform departure board: trains passing now, then the next ones on
+				     their way, then the clock. Stays black and amber in both themes. -->
+				<div class="led mt-3 rounded-md bg-board p-3.5 font-board text-[min(1.0625rem,4.6vw)] leading-[1.3] font-black text-led-amber wide:px-[clamp(0.875rem,2.2vw,1.75rem)] wide:py-5 wide:text-[clamp(1.0625rem,2.15vw,1.6875rem)]">
+					<ol class="board-rows" id="board_rows"><li class="contents"><div class="board-row"><span>Now</span><span class="board-message">Waiting for the tracker</span></div></li></ol>
+					<p class="mt-3.5 text-center text-[1.75rem] leading-none tabular-nums wide:mt-3 wide:text-[1.3em]" id="board_clock" aria-hidden="true"></p>
+				</div>
+			</section>
+
+			<section class="pt-4 wide:pt-7" aria-label="Where the trains are">
+				<div class="flex flex-wrap items-center justify-between gap-3" id="views">
+					<h2 class="text-[1.0625rem] font-bold max-wide:hidden">Where they are</h2>
+					<div class="segmented max-wide:w-full" role="group" aria-label="View">
+						<button type="button" class="filter-button wide:hidden" data-view="list" aria-pressed="false">List</button>
+						<button type="button" class="filter-button" data-view="diagram" aria-pressed="false">Diagram</button>
+						<button type="button" class="filter-button" data-view="map" aria-pressed="false">Map</button>
+					</div>
+				</div>
+				<!-- Drawn by lib/diagram.js and lib/map.js. The list below says the same in words. -->
+				<div class="mt-2 overflow-x-auto" id="diagram" hidden></div>
+				<div class="mt-3" id="map_view" hidden>
+					<div class="isolate h-[60dvh] min-h-80 rounded-md border border-rule wide:h-110" id="map"></div>
+					<div class="mt-2 flex flex-wrap items-start justify-between gap-x-8 gap-y-2">
+						<p class="max-w-176 text-sm text-muted">A train is drawn in the signal section it is in, so it can be a mile or so out.</p>
+						<button type="button" class="min-h-10 rounded-md border border-rule px-3.5 text-muted hover:text-ink" id="show_all">Show the whole line</button>
+					</div>
+				</div>
+			</section>
+
+			<div class="wide:mt-5 wide:flex wide:items-start wide:gap-8 wide:border-t wide:border-rule wide:pt-5.5">
+				<section class="min-w-0 tabular-nums max-wide:mt-4.5 wide:flex-1" id="trains" hidden>
+					<h2 class="mb-2 text-[1.0625rem] font-bold max-wide:hidden" id="train_count"></h2>
+					<h2 class="mb-0.5 text-[1.0625rem] font-bold wide:hidden" id="list_heading"></h2>
+					<div class="max-wide:hidden">
+						<table class="train-table w-full text-left" id="train_table">
+							<thead class="text-muted">
+								<tr>
+									<th class="w-[14%] border-b border-rule py-1.5 pr-3 pl-2 font-normal" scope="col">Train</th>
+									<th class="w-[38%] border-b border-rule py-1.5 pr-3 font-normal" scope="col">Service</th>
+									<th class="w-[28%] border-b border-rule py-1.5 pr-3 font-normal" scope="col">At Desborough</th>
+									<th class="w-[20%] border-b border-rule py-1.5 pr-2 font-normal" scope="col">Running</th>
+								</tr>
+							</thead>
+							<tbody id="train_rows"></tbody>
+						</table>
+					</div>
+					<ul class="wide:hidden" id="train_list"></ul>
+					<!-- With no trains about: the last ones past Desborough. -->
+					<ul id="quiet" hidden></ul>
+				</section>
+				<!-- The train picked on the board, the diagram, the map or the list. -->
+				<aside class="scroll-mb-24 rounded-md border border-rule p-4.5 max-wide:mt-5 wide:w-80 wide:flex-none" id="detail" aria-label="The train picked" hidden></aside>
 			</div>
-		</section>
-
-		<!-- Built by main.js from segments.json. The table below carries the same
-		     information for screen readers. -->
-		<div class="grid gap-10 py-7 wide:gap-12 wide:py-10" id="diagram" aria-hidden="true"></div>
-
-		<ul class="flex flex-wrap gap-x-6 gap-y-1.5 pb-5 text-sm text-muted">
-			<li><span class="mr-2 inline-block size-3 bg-kind" data-kind="express"></span>Express passenger</li>
-			<li><span class="mr-2 inline-block size-3 bg-kind" data-kind="stopping"></span>Stopping passenger</li>
-			<li><span class="mr-2 inline-block size-3 bg-kind" data-kind="freight"></span>Freight</li>
-			<li><span class="mr-2 inline-block size-3 bg-kind" data-kind="empty"></span>Empty stock or parcels</li>
-			<li><span class="mr-2 inline-block size-3 bg-kind" data-kind="other"></span>Light locomotive or other</li>
-		</ul>
-
-		<section class="overflow-x-auto border-t border-rule pt-5" id="trains" hidden>
-			<h2 class="font-bold" id="train_count"></h2>
-			<table class="mt-3 border-collapse text-[0.9375rem]" id="train_table">
-				<thead>
-					<tr>
-						<th class="pr-5 pb-1.5 text-left font-normal text-muted wide:pr-10" scope="col">Headcode</th>
-						<th class="pr-5 pb-1.5 text-left font-normal text-muted wide:pr-10" scope="col">Type</th>
-						<th class="pr-5 pb-1.5 text-left font-normal text-muted wide:pr-10" scope="col">Service</th>
-						<th class="pr-5 pb-1.5 text-left font-normal text-muted wide:pr-10" scope="col">Location</th>
-						<th class="pr-5 pb-1.5 text-left font-normal text-muted wide:pr-10" scope="col">Line</th>
-						<th class="pb-1.5 text-left font-normal text-muted" scope="col">Running</th>
-					</tr>
-				</thead>
-				<tbody id="train_rows"></tbody>
-			</table>
-		</section>
-	</main>
+		</main>
+	</div>
 </body>
 </html>

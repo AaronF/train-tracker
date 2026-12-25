@@ -366,6 +366,30 @@ class ScheduleStore:
         return (best[1], best[2]) if best else None
 
 
+    def next_home(self, now: dt.datetime) -> Optional[tuple[Schedule, dt.datetime]]:
+        """The next train booked past Desborough after `now`, and when, up to a week ahead.
+
+        Only trains with a headcode, which leaves out freight: many freight
+        paths are booked every day and used only when there is a load.
+        """
+        best: Optional[tuple[Schedule, dt.datetime]] = None
+        today = now.astimezone(LONDON).date()
+        for ahead in range(-1, 8):  # yesterday's trains can still be to come after midnight
+            run_date = today + dt.timedelta(days=ahead)
+            if best and best[1].date() < run_date:
+                break  # a train is never due before the day it sets off
+            for uid, versions in self.by_uid.items():
+                if not any(s.headcode and s.home_minutes is not None for s in versions):
+                    continue
+                schedule = self.running(uid, run_date)
+                if schedule is None or not schedule.headcode:
+                    continue
+                due = schedule.at(run_date, schedule.home_minutes)
+                if due and due > now and (best is None or due < best[1]):
+                    best = (schedule, due)
+        return best
+
+
 class TrainInfo:
     """Live picture of the trains near us, fed by Train Movements messages."""
 
@@ -457,6 +481,18 @@ class TrainInfo:
             if delay:
                 info["late"] = delay[0]
             return info
+
+    def next_home(self, now: Optional[dt.datetime] = None) -> Optional[dict[str, Any]]:
+        """The next train booked past Desborough, for when none is about."""
+        with self._lock:
+            store = self.store  # replaced whole, never changed, so safe to read outside the lock
+        found = store.next_home(now or dt.datetime.now(tz=LONDON))
+        if found is None:
+            return None
+        schedule, due = found
+        return {"headcode": schedule.headcode, "from": schedule.origin, "to": schedule.destination,
+                "due": due.isoformat(timespec="minutes"),
+                "at": {place: clock(minutes) for place, minutes in schedule.place_minutes.items()}}
 
     def stops(self, headcode: str, now: Optional[dt.datetime] = None) -> list[dict[str, Any]]:
         """Where the train showing this headcode calls, in order.

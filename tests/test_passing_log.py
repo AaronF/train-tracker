@@ -380,3 +380,26 @@ def test_a_heartbeat_frame_from_our_area_marks_the_block(segments, log):
 
     assert send("SX") == 0  # another area: the feed is up, but that says nothing about ours
     assert send("KG") == 1
+
+
+def test_recent_trains_newest_first(log, monkeypatch):
+    log.entered("1D20", desborough(log), {"from": "London St Pancras", "to": "Sheffield", "late": 3}, when=at(2026, 12, 7, 10, 5))
+    log.entered("6M20", desborough(log, "up"), when=at(2026, 12, 7, 10, 9))
+    log.entered("1Y03", seg_at(log, "Corby"), when=at(2026, 12, 7, 10, 10))
+    log.flush(final=True)
+    assert [(t["headcode"], t["time"][11:16], t["direction"]) for t in busy.recent(log.path)] == [
+        ("6M20", "10:09", "up"), ("1D20", "10:05", "down")]
+    assert busy.recent(log.path)[1]["to"] == "Sheffield"
+    assert len(busy.recent(log.path, limit=1)) == 1
+    assert busy.recent(log.path.parent / "none.db") == []
+
+    import app as web
+    monkeypatch.setattr(web, "DATA_DIR", log.path.parent)
+    client = web.app.test_client()
+    assert [t["headcode"] for t in client.get("/api/recent?place=Corby").get_json()["trains"]] == ["1Y03"]
+    assert client.get("/api/recent?place=Leicester").status_code == 400
+
+
+def test_old_map_links_open_the_map_view():
+    import app as web
+    assert web.app.test_client().get("/map").headers["Location"] == "/?view=map"

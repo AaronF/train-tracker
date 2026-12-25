@@ -1,35 +1,52 @@
-// Busy times at each place on the map: a weekday x hour heatmap, trains a
-// day, and the busiest hours, from /api/busy (see busy.py). Built to grow:
-// each section is drawn by its own function from the one summary. The place
-// and kind filters live in the URL (?place=Kettering&kind=freight), so a
-// view can be bookmarked or shared.
+// Busy times at each place on the map, from /api/busy (see busy.py): the
+// busiest and quietest hours, a weekday x hour table shaded by how busy each
+// is, and the trains each day a month at a time. The place and kind filters
+// live in the URL (?place=Kettering&kind=freight), so a view can be
+// bookmarked or shared.
+import { el, plural, connect } from './lib/tracker.js';
 
-const STEPS = 7; // shades in the heatmap ramp: --seq-0 (fewest) ... --seq-6 (most)
+const STEPS = 7; // shades: --seq-0 (fewest) ... --seq-6 (most)
+const BAR_HEIGHT = 118; // pixels, for the busiest day of the month
 
-const el = (tag, className, text) => {
-	const node = document.createElement(tag);
-	if (className) node.className = className;
-	if (text !== undefined) node.textContent = text;
-	return node;
-};
-
-const hh = (hour) => String(hour).padStart(2, '0');
-const hourSpan = (hour) => `${hh(hour)}:00–${hh((hour + 1) % 24)}:00`;
+const hh = (hour) => String(hour % 24).padStart(2, '0');
 const one = (n) => n.toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const shortDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const FULL_DAY = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' };
-const plural = (n, word) => `${n.toLocaleString('en-GB')} ${word}${n === 1 ? '' : 's'}`;
+const noon = (iso) => new Date(`${iso}T12:00:00`);
+const inWords = (iso, options) => noon(iso).toLocaleDateString('en-GB', options);
 
 const shade = (avg, max) => (max > 0 ? Math.min(STEPS - 1, Math.floor((avg / max) * STEPS)) : 0);
 
+// "8 to 9 in the morning", "11 in the morning to noon", "midnight to 8 in the morning".
+const partOf = (hour) => (hour < 12 ? 'in the morning' : hour < 18 ? 'in the afternoon' : hour < 21 ? 'in the evening' : 'at night');
+const hoursInWords = (from, to) => {
+	const named = { 0: 'midnight', 12: 'noon', 24: 'midnight' };
+	const start = named[from] ?? from % 12;
+	const end = named[to] ?? to % 12;
+	const [before, after] = [named[from] ? '' : partOf(from), named[to] ? '' : partOf(to)];
+	return [start, before === after ? '' : before, 'to', end, after].filter((word) => word !== '').join(' ');
+};
+
+// The longest run of hours for which `test(hour)` is true: { from, to }, or null.
+const longestRun = (test) => {
+	let best = null;
+	for (let from = 0; from < 24; from += 1) {
+		let to = from;
+		while (to < 24 && test(to)) to += 1;
+		if (to > from && (!best || to - from > best.to - best.from)) best = { from, to };
+	}
+	return best;
+};
+
+const howMany = (avg) => {
+	if (avg < 0.5) return 'Less than 1 train on average.';
+	const trains = Math.round(avg);
+	return `About ${plural(trains, 'train')}${trains > 1 ? `, one every ${Math.round(60 / avg)} minutes` : ''}.`;
+};
+
 document.addEventListener('DOMContentLoaded', () => {
-	const coverage = document.getElementById('coverage');
-	const empty = document.getElementById('empty');
-	const charts = document.getElementById('charts');
-	const heatmap = document.getElementById('heatmap');
-	const tip = document.getElementById('tip');
-	const heading = document.getElementById('heading');
-	const placeFilter = document.getElementById('place_filter');
+	connect(); // only for the status in the header
+	const byId = (id) => document.getElementById(id);
+	const [message, charts, tip, placeFilter] = ['message', 'charts', 'tip', 'place_filter'].map(byId);
 	const kindButtons = [...document.querySelectorAll('[data-kind-group]')];
 
 	// --- Tooltip: one element, moved to whichever square is hovered or tapped.
@@ -40,15 +57,13 @@ document.addEventListener('DOMContentLoaded', () => {
 		tip.hidden = false;
 		const box = cell.getBoundingClientRect();
 		const width = tip.offsetWidth;
-		const left = Math.max(8, Math.min(window.innerWidth - width - 8, box.left + box.width / 2 - width / 2));
-		tip.style.left = `${left}px`;
+		tip.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, box.left + box.width / 2 - width / 2))}px`;
 		tip.style.top = `${box.top - tip.offsetHeight - 8}px`;
 	};
 	const hideTip = () => {
 		tipFor = null;
 		tip.hidden = true;
 	};
-	// Squares in any chart (the hour heatmap, the calendar) carry data-title.
 	charts.addEventListener('pointerover', (e) => {
 		const cell = e.target.closest('[data-title]');
 		if (cell) showTip(cell);
@@ -60,15 +75,9 @@ document.addEventListener('DOMContentLoaded', () => {
 		if (cell && cell !== tipFor) showTip(cell);
 		else hideTip();
 	});
-	window.addEventListener('scroll', hideTip, { passive: true });
+	window.addEventListener('scroll', hideTip, { passive: true, capture: true });
 
 	// --- Sections ---------------------------------------------------------
-
-	const drawCoverage = (s) => {
-		coverage.textContent =
-			`${plural(s.hours_covered, 'hour')} of data, ${shortDate(s.first)} to ${shortDate(s.last)} · ` +
-			`${plural(s.trains, 'train')}`;
-	};
 
 	// One button per place, south to north, from the API's list.
 	const drawPlaces = (s) => {
@@ -84,165 +93,155 @@ document.addEventListener('DOMContentLoaded', () => {
 			);
 		}
 		placeFilter.querySelectorAll('[data-place]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.place === s.place)));
-		heading.textContent = `Busy times at ${s.place}`;
+		byId('heading').textContent = `Busy times at ${s.place}`;
 		document.title = `Busy times at ${s.place} · Train tracker`;
+	};
+
+	const drawExtremes = (s) => {
+		const top = s.busiest[0];
+		byId('busiest').textContent = top ? `${FULL_DAY[top.weekday]}, ${hoursInWords(top.hour, top.hour + 1)}` : 'None yet';
+		byId('busiest_note').textContent = top ? howMany(top.avg) : 'No trains recorded so far.';
+
+		// The hours that are empty all week; failing that, the longest empty
+		// spell of one day; failing that, the hour with the fewest.
+		const every = longestRun((h) => s.cells.every((row) => row[h].avg === 0));
+		let words = every && ['Every day', every];
+		if (!words) {
+			const spells = s.cells
+				.map((row, d) => [FULL_DAY[s.weekdays[d]], longestRun((h) => row[h].avg === 0)])
+				.filter(([, run]) => run)
+				.sort(([, a], [, b]) => b.to - b.from - (a.to - a.from));
+			words = spells[0];
+		}
+		if (words) {
+			byId('quietest').textContent = `${words[0]}, ${hoursInWords(words[1].from, words[1].to)}`;
+			byId('quietest_note').textContent = 'None recorded so far.';
+			return;
+		}
+		const [least] = s.cells
+			.flatMap((row, d) => row.map((c, h) => ({ day: s.weekdays[d], h, avg: c.avg })))
+			.filter((c) => c.avg !== null)
+			.sort((a, b) => a.avg - b.avg);
+		byId('quietest').textContent = `${FULL_DAY[least.day]}, ${hoursInWords(least.h, least.h + 1)}`;
+		byId('quietest_note').textContent = howMany(least.avg);
 	};
 
 	const drawHeatmap = (s) => {
 		const max = Math.max(0, ...s.cells.flat().map((c) => c.avg ?? 0));
-		const grid = el('div', 'heat-grid');
-		grid.append(el('span'));
-		for (let h = 0; h < 24; h += 1) grid.append(el('span', 'heat-hour', h % 3 === 0 ? hh(h) : ''));
-		s.cells.forEach((row, d) => {
+		const head = el('tr');
+		const column = (className, text) => {
+			const th = el('th', className, text);
+			th.scope = 'col';
+			return th;
+		};
+		head.append(column('heat-day', 'Day'));
+		for (let h = 0; h < 24; h += 1) head.append(column('', hh(h)));
+		head.append(column('heat-total', 'Whole day'));
+
+		const rows = s.cells.map((row, d) => {
 			const day = s.weekdays[d];
-			grid.append(el('span', 'heat-day', day));
+			const tr = el('tr');
+			const name = el('th', 'heat-day', day);
+			name.scope = 'row';
+			tr.append(name);
 			row.forEach((c, h) => {
-				const cell = el('span', 'heat-cell');
-				cell.dataset.title = `${FULL_DAY[day]} ${hourSpan(h)}`;
+				const cell = el('td', 'heat-cell');
+				cell.dataset.title = `${FULL_DAY[day]} ${hh(h)}:00 to ${hh(h + 1)}:00`;
 				if (c.avg === null) {
-					cell.classList.add('heat-none');
+					cell.classList.add('striped');
+					cell.append(el('span', 'sr-only', 'No data'));
 					cell.dataset.detail = 'No complete hour recorded yet';
 				} else {
-					cell.style.background = `var(--seq-${shade(c.avg, max)})`;
+					if (c.avg > 0) {
+						cell.dataset.step = shade(c.avg, max);
+						cell.textContent = c.avg < 0.5 ? '<1' : Math.round(c.avg);
+					} else {
+						cell.append(el('span', 'sr-only', '0'));
+					}
 					cell.dataset.detail = `${one(c.avg)} trains, averaged over ${plural(c.hours, FULL_DAY[day])}`;
 				}
-				grid.append(cell);
+				tr.append(cell);
 			});
-		});
-		heatmap.replaceChildren(grid);
-		const top = s.busiest[0];
-		heatmap.setAttribute('aria-label', top
-			? `Heatmap of trains an hour by weekday. Busiest: ${FULL_DAY[top.weekday]} ${hourSpan(top.hour)}, ${one(top.avg)} trains. Figures are in the table below.`
-			: 'Heatmap of trains an hour by weekday. Figures are in the table below.');
-
-		document.getElementById('legend_ramp').replaceChildren(
-			...Array.from({ length: STEPS }, (_, i) => {
-				const swatch = el('span', 'inline-block h-3 w-5');
-				swatch.style.background = `var(--seq-${i})`;
-				return swatch;
-			}),
-		);
-		document.getElementById('legend_max').textContent = `${one(max)} an hour`;
-	};
-
-	const drawDays = (s) => {
-		const max = Math.max(0, ...s.days.map((d) => d.avg ?? 0));
-		const list = document.getElementById('day_bars');
-		list.replaceChildren(
-			...s.days.map((d) => {
-				const row = el('li', 'grid grid-cols-[2.5rem_1fr] items-center gap-3 text-[0.9375rem] tabular-nums');
-				row.append(el('span', 'text-muted', d.weekday));
-				const track = el('span', 'flex items-center gap-2');
-				if (d.avg === null) {
-					track.append(el('span', 'text-sm text-muted', 'No data yet'));
-				} else {
-					const bar = el('span', 'day-bar');
-					bar.style.width = `calc((100% - 9rem) * ${max ? d.avg / max : 0})`;
-					track.append(bar, el('span', '', Math.round(d.avg).toLocaleString('en-GB')));
-					if (!d.complete) track.append(el('span', 'text-xs text-muted', 'part day'));
-				}
-				row.append(track);
-				return row;
-			}),
-		);
-	};
-
-	// The last year, a column per week (Monday first), shaded by trains that
-	// day. Days with only part of their hours recorded are hatched, so an
-	// outage doesn't read as a quiet day.
-	const drawCalendar = (s) => {
-		const byDate = new Map(s.calendar.map((d) => [d.date, d]));
-		const max = Math.max(0, ...s.calendar.filter((d) => d.complete).map((d) => d.trains));
-		const iso = (d) => `${d.getFullYear()}-${hh(d.getMonth() + 1)}-${hh(d.getDate())}`;
-		const today = new Date();
-		today.setHours(12, 0, 0, 0); // noon, so adding days never trips over a clock change
-		const start = new Date(today);
-		start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 52 * 7); // the Monday 52 weeks back
-
-		const grid = el('div', 'cal-grid');
-		grid.append(el('span'), ...['Mon', '', 'Wed', '', 'Fri', '', ''].map((d) => el('span', 'heat-day', d)));
-		let lastMonth = -1;
-		for (const week = new Date(start); week <= today; week.setDate(week.getDate() + 7)) {
-			// A month name over the first week that starts in it.
-			const month = week.getMonth();
-			grid.append(el('span', 'cal-month', month !== lastMonth ? week.toLocaleDateString('en-GB', { month: 'short' }) : ''));
-			lastMonth = month;
-			for (let i = 0; i < 7; i += 1) {
-				const day = new Date(week);
-				day.setDate(day.getDate() + i);
-				if (day > today) {
-					grid.append(el('span'));
-					continue;
-				}
-				const cell = el('span', 'cal-cell');
-				const entry = byDate.get(iso(day));
-				cell.dataset.title = day.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-				if (!entry) {
-					cell.classList.add('cal-empty');
-					cell.dataset.detail = 'No data';
-				} else if (!entry.complete) {
-					cell.classList.add('heat-none');
-					cell.dataset.detail = `${plural(entry.trains, 'train')} in the ${plural(entry.hours, 'hour')} recorded (part of the day missing)`;
-				} else {
-					cell.style.background = `var(--seq-${shade(entry.trains, max)})`;
-					cell.dataset.detail = plural(entry.trains, 'train') + (entry.hours < 24 ? ` (${entry.hours} hours recorded)` : '');
-				}
-				grid.append(cell);
+			const { avg, complete } = s.days[d];
+			const total = el('td', 'heat-total', avg === null ? '–' : Math.round(avg).toLocaleString('en-GB'));
+			if (avg !== null && !complete) {
+				total.append(el('span', 'block text-xs font-normal text-muted', 'part day'));
 			}
-		}
-		const calendar = document.getElementById('calendar');
-		calendar.replaceChildren(grid);
-		const busiest = s.calendar.filter((d) => d.complete).sort((a, b) => b.trains - a.trains)[0];
-		calendar.setAttribute('aria-label', busiest
-			? `Calendar of trains each day over the last year. Busiest day: ${shortDate(busiest.date)}, ${plural(busiest.trains, 'train')}.`
-			: 'Calendar of trains each day over the last year. No complete days recorded yet.');
-
-		document.getElementById('cal_legend_ramp').replaceChildren(
-			...Array.from({ length: STEPS }, (_, i) => {
-				const swatch = el('span', 'inline-block h-3 w-5');
-				swatch.style.background = `var(--seq-${i})`;
-				return swatch;
-			}),
-		);
-		document.getElementById('cal_legend_max').textContent = max ? `${max.toLocaleString('en-GB')} a day` : 'No complete days yet';
-	};
-
-	const drawBusiest = (s) => {
-		document.getElementById('busiest').replaceChildren(
-			...s.busiest.map((b) => {
-				const item = el('li', 'grid grid-cols-[7rem_8.5rem_auto] gap-x-3');
-				item.append(el('span', '', FULL_DAY[b.weekday]), el('span', '', hourSpan(b.hour)), el('span', 'text-muted', `${one(b.avg)} trains`));
-				return item;
-			}),
-		);
-	};
-
-	const drawTable = (s) => {
-		const table = document.getElementById('heat_table');
-		const head = el('tr');
-		head.append(el('th', 'pr-3 pb-1 text-left font-normal text-muted', 'Day'));
-		for (let h = 0; h < 24; h += 1) head.append(el('th', 'px-1.5 pb-1 text-right font-normal text-muted', hh(h)));
-		head.append(el('th', 'pl-3 pb-1 text-right font-normal text-muted', 'Day total'));
-		const rows = s.cells.map((row, d) => {
-			const tr = el('tr', 'border-t border-rule');
-			tr.append(el('th', 'py-1 pr-3 text-left font-normal', s.weekdays[d]));
-			row.forEach((c) => tr.append(el('td', 'px-1.5 py-1 text-right', c.avg === null ? '–' : one(c.avg))));
-			const total = s.days[d].avg;
-			tr.append(el('td', 'py-1 pl-3 text-right font-bold', total === null ? '–' : `${Math.round(total)}${s.days[d].complete ? '' : '*'}`));
+			tr.append(total);
 			return tr;
 		});
 		const thead = el('thead');
 		thead.append(head);
 		const tbody = el('tbody');
 		tbody.append(...rows);
-		const caption = el('caption', 'caption-bottom pt-2 text-left text-xs text-muted', 'Average trains an hour. * part of the day only.');
-		table.replaceChildren(caption, thead, tbody);
+		byId('heatmap').replaceChildren(thead, tbody);
+		byId('gaps_note').hidden = !s.cells.flat().some((c) => c.avg === null);
+	};
+
+	// The trains each day, a month at a time. Days with only part of their
+	// hours recorded are striped, so an outage doesn't read as a quiet day.
+	let month = null; // YYYY-MM on show; null for the latest
+	const drawMonth = (s) => {
+		const months = [...new Set(s.calendar.map((d) => d.date.slice(0, 7)))];
+		if (!months.includes(month)) month = months[months.length - 1];
+		const at = months.indexOf(month);
+		const name = (iso) => inWords(`${iso}-01`, { month: 'long', ...(iso.slice(0, 4) === s.last.slice(0, 4) ? {} : { year: 'numeric' }) });
+		byId('month_heading').textContent = `Each day in ${name(month)}`;
+		byId('coverage').textContent = `${plural(s.trains, 'train')} recorded since ${inWords(s.first, { day: 'numeric', month: 'long', ...(s.first.slice(0, 4) === s.last.slice(0, 4) ? {} : { year: 'numeric' }) })}`;
+		byId('months').hidden = months.length < 2;
+		[['month_before', at - 1, '←'], ['month_after', at + 1, '→']].forEach(([id, i, arrow]) => {
+			const button = byId(id);
+			button.hidden = !months[i];
+			const label = name(months[i] ?? month);
+			button.textContent = arrow === '←' ? `${arrow} ${label}` : `${label} ${arrow}`;
+			button.onclick = () => {
+				month = months[i];
+				drawMonth(s);
+			};
+		});
+
+		const days = s.calendar.filter((d) => d.date.startsWith(month));
+		const byDate = new Map(days.map((d) => [d.date, d]));
+		const [first, last] = [days[0], days[days.length - 1]].map((d) => Number(d.date.slice(8)));
+		const top = Math.max(1, ...days.map((d) => d.trains));
+		const list = byId('month_days');
+		list.style.setProperty('--days', Math.max(24, last - first + 1));
+		const items = [];
+		for (let day = first; day <= last; day += 1) {
+			const iso = `${month}-${String(day).padStart(2, '0')}`;
+			const entry = byDate.get(iso);
+			const item = el('li');
+			item.dataset.title = inWords(iso, { weekday: 'long', day: 'numeric', month: 'long' });
+			if (!entry) {
+				item.dataset.detail = 'No data';
+				item.append(el('span', 'text-sm text-muted', '–'));
+			} else {
+				item.dataset.detail = plural(entry.trains, 'train') + (entry.complete ? '' : ` in the ${plural(entry.hours, 'hour')} recorded`);
+				const bar = el('span', `day-bar${entry.complete ? '' : ' striped'}`);
+				bar.style.height = `${Math.max(2, Math.round((entry.trains / top) * BAR_HEIGHT))}px`;
+				item.append(el('span', 'text-sm', entry.trains.toLocaleString('en-GB')), bar);
+			}
+			const label = el('span', 'day-name', inWords(iso, { weekday: 'short' }));
+			label.append(el('br'), String(day));
+			item.append(label);
+			items.push(item);
+		}
+		list.replaceChildren(...items);
+		byId('striped_note').hidden = days.every((d) => d.complete);
+		const scroller = byId('month_scroll');
+		scroller.scrollLeft = scroller.scrollWidth; // a phone starts at the latest day
 	};
 
 	// --- Loading ----------------------------------------------------------
 
 	const params = new URLSearchParams(window.location.search);
 	let state = { place: params.get('place') || 'Desborough', kind: params.get('kind') || 'all' };
+
+	const say = (text) => {
+		message.textContent = text;
+		message.hidden = false;
+		charts.hidden = true;
+	};
 
 	const load = async (next) => {
 		state = next;
@@ -261,26 +260,20 @@ document.addEventListener('DOMContentLoaded', () => {
 			s = await response.json();
 		} catch (err) {
 			console.error('Could not load /api/busy', err);
-			coverage.textContent = 'Couldn’t load the figures. Reload to try again.';
+			say('Couldn’t load the figures. Reload to try again.');
 			return;
 		}
+		if (state !== next) return; // another button was pressed while this loaded
 		drawPlaces(s);
 		if (!s.hours_covered) {
-			coverage.textContent = 'No data yet';
-			empty.textContent =
-				'Nothing to show yet. Figures appear once the tracker has recorded a full hour, and it saves every 2 minutes.';
-			empty.hidden = false;
-			charts.hidden = true;
+			say('Nothing to show yet. Figures appear once the tracker has recorded a full hour, and it saves every 2 minutes.');
 			return;
 		}
-		empty.hidden = true;
+		message.hidden = true;
 		charts.hidden = false;
-		drawCoverage(s);
+		drawExtremes(s);
 		drawHeatmap(s);
-		drawDays(s);
-		drawCalendar(s);
-		drawBusiest(s);
-		drawTable(s);
+		drawMonth(s);
 	};
 
 	kindButtons.forEach((b) => b.addEventListener('click', () => load({ ...state, kind: b.dataset.kindGroup })));

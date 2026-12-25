@@ -106,6 +106,15 @@ AREA_BLOCK_SECONDS = 10 * 60
 MAX_PENDING = 20000
 
 
+def booked_direction(at: dict[str, str]) -> Optional[str]:
+    """Which way a train is going by its timetable, from its times (HH:MM) at our places."""
+    places = [p for p in PLACE_ORDER if at.get(p)]
+    if len(places) < 2:
+        return None
+    south, north = (int(at[p][:2]) * 60 + int(at[p][3:]) for p in (places[0], places[-1]))
+    return "down" if (north - south) % (24 * 60) < 12 * 60 else "up"  # it may run past midnight
+
+
 def place_segments(segments: dict[str, Any]) -> dict[str, tuple[str, str, str]]:
     """SEGxx -> (place, line, direction), for the segments that hold a place."""
     found = {}

@@ -53,8 +53,8 @@ private func answer(_ text: String, isError: Bool = false) throws -> Data {
 	let board = try TrackerServer.board(from: data, status: 200)
 	#expect(board.live && board.place == "Kettering")
 	#expect(board.trains == [
-		Train(headcode: "1Y65", line: "Down Slow", from: "London St Pancras", to: "Corby", due: "22:47", expected: "22:50", late: 3, segmentsToGo: 2, callsHere: true),
-		Train(headcode: "6M20", line: "Down Slow"),
+		Train(headcode: "1Y65", line: "Down Slow", direction: "northbound", from: "London St Pancras", to: "Corby", due: "22:47", expected: "22:50", late: 3, segmentsToGo: 2, callsHere: true),
+		Train(headcode: "6M20", line: "Down Slow", direction: "northbound"),
 	])
 }
 

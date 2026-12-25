@@ -68,7 +68,7 @@ def test_mcp_refuses_a_missing_or_wrong_token(client):
 
 @pytest.mark.parametrize("header", web.CLOUDFLARE_HEADERS)
 def test_a_request_from_the_internet_reaches_mcp_and_nothing_else(client, header):
-    for path in ("/", "/map", "/busy", "/api/busy", "/unusual", "/api/unusual", "/assets/config.js",
+    for path in ("/", "/map", "/busy", "/api/busy", "/api/recent", "/unusual", "/api/unusual", "/assets/config.js",
                  "/segments.json", "/mcp/", "//mcp", "/nothing"):
         assert client.get(path, headers={header: "x"}).status_code == 404, path
     assert client.get("/assets/config.js").status_code == 200  # at home it still works

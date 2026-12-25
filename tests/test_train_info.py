@@ -313,3 +313,42 @@ def test_a_train_with_no_schedule_has_no_stops():
     segments = wt.segment_maker.make_segments()
     wt.to_segment({"descr": "0Z01", "to": "0021"}, segments)
     assert "stops" not in wt.build_info_payload(segments, info).get("0Z01", {})
+
+
+# --- the next booked train --------------------------------------------------
+
+SOUTH_VIA_HOME = [("NTNG", "dep", "0800"), ("MRKTHRB", "pass", "0830"), ("KETR", "dep", "0840"), ("STPX", "arr", "0930")]
+NORTH_VIA_HOME = [("STPX", "dep", "1632"), ("KETR", "dep", "1720"), ("MRKTHRB", "pass", "1730"), ("NTNG", "arr", "1815")]
+
+
+def test_next_train_is_the_first_booked_past_desborough_after_now():
+    info = ti.TrainInfo(store_from(schedule("C10001", "1D53", NORTH_VIA_HOME), schedule("C10002", "1B20", SOUTH_VIA_HOME),
+                                   schedule("F10001", "", NORTH_VIA_HOME, atoc="ZZ"), WELLINGBOROUGH))
+    found = info.next_home(at("12:00"))
+    assert (found["headcode"], found["from"], found["to"]) == ("1D53", "London St Pancras", "Nottingham")
+    assert found["due"].startswith("2026-11-30T17:2")
+    # After the last one of the day it is tomorrow's first.
+    assert info.next_home(at("20:00"))["due"].startswith("2026-12-01T08:3")
+
+
+def test_next_train_skips_days_with_no_service():
+    # Friday evening, with the timetable weekdays only and Monday cancelled.
+    info = ti.TrainInfo(store_from(schedule("C10002", "1B20", SOUTH_VIA_HOME),
+                                   schedule("C10002", "", [], stp="C", start="2026-12-07", end="2026-12-07")))
+    assert info.next_home(at("20:00", "2026-12-04"))["due"].startswith("2026-12-08T08:3")
+    assert ti.TrainInfo(store_from()).next_home(at("20:00")) is None
+
+
+def test_next_train_after_midnight_can_be_yesterdays():
+    late = [("STPX", "dep", "2315"), ("KETR", "dep", "0010"), ("MRKTHRB", "pass", "0020"), ("NTNG", "arr", "0100")]
+    info = ti.TrainInfo(store_from(schedule("C10003", "1D99", late)))
+    assert info.next_home(at("00:01", "2026-12-01"))["due"].startswith("2026-12-01T00:1")
+
+
+def test_next_payload_says_which_way(monkeypatch):
+    info = ti.TrainInfo(store_from(schedule("C10002", "1B20", SOUTH_VIA_HOME)))
+    monkeypatch.setattr(info, "next_home", lambda now=None, real=info.next_home: real(at("07:00")))
+    payload = wt.build_next_payload(info)
+    assert payload["direction"] == "up" and payload["headcode"] == "1B20" and "at" not in payload
+    monkeypatch.setattr(info, "next_home", lambda now=None: None)
+    assert wt.build_next_payload(info) == {}

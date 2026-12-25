@@ -1,7 +1,7 @@
 """Build web/map_route.json: where the tracked lines run on the ground.
 
-The /map page draws these lines over an OpenStreetMap background and places
-each segment along them (web/assets/src/js/map.js). The geometry is taken
+The Map view of the Live page draws these lines over an OpenStreetMap background and places
+each segment along them (web/assets/src/js/lib/map.js). The geometry is taken
 from OpenStreetMap, so it only needs rebuilding if the tracked area grows.
 
     pip install osmium

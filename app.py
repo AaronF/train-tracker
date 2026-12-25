@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
 import busy
 import mcp_server
@@ -86,7 +86,8 @@ def index():
 
 @app.route("/map")
 def map_page():
-	return send_from_directory(WEB_DIR, "map.html")
+	# The map is a view of the front page now. Old links still work.
+	return redirect("/?view=map")
 
 
 @app.route("/busy")
@@ -101,6 +102,16 @@ def busy_summary():
 	if group not in busy.GROUPS or place not in busy.PLACE_ORDER:
 		abort(400)
 	response = jsonify(busy.load(DATA_DIR / "passings.db", group, place))
+	response.headers["Cache-Control"] = "no-store"
+	return response
+
+
+@app.route("/api/recent")
+def recent_trains():
+	place = request.args.get("place", busy.HOME)
+	if place not in busy.PLACE_ORDER:
+		abort(400)
+	response = jsonify({"place": place, "trains": busy.recent(DATA_DIR / "passings.db", place)})
 	response.headers["Cache-Control"] = "no-store"
 	return response
 

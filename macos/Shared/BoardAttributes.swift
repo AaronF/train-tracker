@@ -18,6 +18,8 @@ struct BoardAttributes: ActivityAttributes {
 		var position: String
 		/// nil for a "No train ..." row.
 		var headcode: String?
+		/// "North" or "South". nil from a version before it was shown.
+		var direction: String?
 		var description: String
 		var status: String
 		var passing: Bool

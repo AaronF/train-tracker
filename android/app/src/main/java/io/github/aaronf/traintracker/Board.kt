@@ -15,6 +15,8 @@ data class TrainInfo(
 	val due: String?,
 	val expected: String?,
 	val late: Int?,
+	/** Its times at our places, HH:MM. */
+	val at: Map<String, String> = emptyMap(),
 )
 
 /** One line of the board. `headcode` is null for a "No train ..." row. */
@@ -24,6 +26,8 @@ data class BoardRow(
 	val description: String,
 	val status: String,
 	val passing: Boolean = false,
+	/** "North" or "South". */
+	val direction: String? = null,
 )
 
 // The tracks that pass Desborough, from ROUTES in lib/tracker.js: the line's name,
@@ -53,17 +57,31 @@ private val TRAIN_TYPES = listOf(
 	"Special working",
 )
 
+private val TIME = Regex("""^\d\d:\d\d$""")
 private val HEADCODE = Regex("""^\d[A-Z]\d\d$""")
 
 fun trainType(headcode: String): String =
 	if (HEADCODE.matches(headcode)) TRAIN_TYPES[headcode[0] - '0'] else "Not a standard headcode"
+
+// The places the lines pass, from the south, as PLACE_ORDER in lib/tracker.js.
+private val PLACES = listOf("Wellingborough", "Kettering", "Desborough", "Market Harborough", "Corby")
+
+private fun minutesOf(time: String): Int = time.substringBefore(':').toInt() * 60 + time.substringAfter(':').take(2).toInt()
+
+// Which way a train is going by its timetable, or null if that doesn't say. As
+// bookedDirection in lib/tracker.js.
+private fun bookedNorth(at: Map<String, String>): Boolean? {
+	val times = PLACES.mapNotNull { at[it] }.map(::minutesOf)
+	if (times.size < 2) return null
+	return (times.last() - times.first()).mod(1440) < 720
+}
 
 private val ORDINALS = listOf("1st", "2nd")
 
 class Board(segmentsJson: String) {
 	// toHome: segments still to go before Desborough. Positive on the approach,
 	// 0 there, negative once past.
-	private class Segment(val id: String, val line: String, val toHome: Int)
+	private class Segment(val id: String, val track: Track, val toHome: Int)
 
 	private val segments = mutableListOf<Segment>()
 	private val ids = HashSet<String>()
@@ -87,7 +105,7 @@ class Board(segmentsJson: String) {
 			if (track != null && homeIndex >= 0) {
 				for (i in 0 until lineSegments.length()) {
 					val id = "SEG" + (index + i).toString().padStart(2, '0')
-					segments += Segment(id, track.name, if (track.northbound) homeIndex - i else i - homeIndex)
+					segments += Segment(id, track, if (track.northbound) homeIndex - i else i - homeIndex)
 					ids += id
 				}
 			}
@@ -148,7 +166,9 @@ class Board(segmentsJson: String) {
 		val headcode = occupied.getValue(segment.id)
 		val train = info[headcode]
 		val service = if (train?.to != null) "${train.from} to ${train.to}" else null
-		return BoardRow(position, headcode, service ?: "${trainType(headcode)}, ${segment.line}", status, passing)
+		// A train on the wrong line shows the way it is booked, not the way the line runs.
+		val north = train?.let { bookedNorth(it.at) } ?: segment.track.northbound
+		return BoardRow(position, headcode, service ?: "${trainType(headcode)}, ${segment.track.name}", status, passing, if (north) "North" else "South")
 	}
 
 	// A train's time past Desborough when known, as a departure board would
@@ -174,12 +194,16 @@ private fun JSONObject.toTrainInfo() = TrainInfo(
 	due = text("due"),
 	expected = text("expected"),
 	late = if (has("late") && !isNull("late")) optInt("late") else null,
+	at = optJSONObject("at")?.let { at -> at.keys().asSequence().mapNotNull { place -> at.text(place)?.takeIf(TIME::matches)?.let { place to it } }.toMap() } ?: emptyMap(),
 )
 
 // --- Wording for the notification and widget ---
 
 /** A row as one line of text. */
-fun BoardRow.line(): String = listOf(position, headcode.orEmpty(), description, status).filter { it.isNotEmpty() }.joinToString("  ")
+fun BoardRow.line(): String = listOf(position, train().orEmpty(), description, status).filter { it.isNotEmpty() }.joinToString("  ")
+
+/** The headcode and which way it is going: "6D34 North". null for a "No train ..." row. */
+fun BoardRow.train(): String? = headcode?.let { listOfNotNull(it, direction).joinToString(" ") }
 
 /** The train that matters most right now: the one passing, else the next one due. */
 fun List<BoardRow>.lead(): BoardRow? = firstOrNull { it.passing } ?: firstOrNull { it.headcode != null }

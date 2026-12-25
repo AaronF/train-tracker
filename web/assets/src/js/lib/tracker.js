@@ -1,5 +1,5 @@
-// Shared by the track diagram (main.js) and the map (map.js): which lines
-// there are, what a headcode means, the live connection and the train list.
+// Shared by every page: which lines there are, what a headcode means, where
+// each segment is, the live connection and the status in the header.
 //
 // Segment layout comes from web/segments.json, the same file the backend reads,
 // so the pages and the backend's SEGxx ids can't drift apart.
@@ -62,6 +62,9 @@ export const ROUTES = [
 // The place the departure board watches.
 export const HOME = 'Desborough';
 
+// Every place on the map, south to north, as PLACE_ORDER in passing_log.py.
+export const PLACE_ORDER = ['Wellingborough', 'Kettering', 'Desborough', 'Market Harborough', 'Corby'];
+
 // Named places trains pass without a station to stop at (Desborough's closed
 // in 1968). Drawn with a broken platform, so they don't read as
 // somewhere a train calls.
@@ -71,24 +74,24 @@ export const NO_STATION = new Set(['Desborough']);
 const STALE_AFTER_MS = 30_000;
 
 // The first digit of a headcode is the class of train. `kind` picks the
-// marker colour (see the legend in index.html and --kind-* in main.css).
+// marker colour (--kind-* in main.css); `short` is its name in the train list.
 const TRAIN_CLASSES = {
-	0: { type: 'Light locomotive', kind: 'other' },
-	1: { type: 'Express passenger', kind: 'express' },
-	2: { type: 'Stopping passenger', kind: 'stopping' },
-	3: { type: 'Parcels or priority empty stock', kind: 'empty' },
-	4: { type: 'Freight, up to 75 mph', kind: 'freight' },
-	5: { type: 'Empty coaching stock', kind: 'empty' },
-	6: { type: 'Freight, up to 60 mph', kind: 'freight' },
-	7: { type: 'Freight, up to 45 mph', kind: 'freight' },
-	8: { type: 'Freight, up to 35 mph', kind: 'freight' },
-	9: { type: 'Special working', kind: 'other' },
+	0: { type: 'Light locomotive', short: 'Light engine', kind: 'other' },
+	1: { type: 'Express passenger', short: 'Express', kind: 'express' },
+	2: { type: 'Stopping passenger', short: 'Stopping train', kind: 'stopping' },
+	3: { type: 'Parcels or priority empty stock', short: 'Parcels or empty train', kind: 'empty' },
+	4: { type: 'Freight, up to 75 mph', short: 'Freight', kind: 'freight' },
+	5: { type: 'Empty coaching stock', short: 'Empty train', kind: 'empty' },
+	6: { type: 'Freight, up to 60 mph', short: 'Freight', kind: 'freight' },
+	7: { type: 'Freight, up to 45 mph', short: 'Freight', kind: 'freight' },
+	8: { type: 'Freight, up to 35 mph', short: 'Freight', kind: 'freight' },
+	9: { type: 'Special working', short: 'Special', kind: 'other' },
 };
 
 export const trainClass = (headcode) =>
 	/^\d[A-Z]\d\d$/.test(headcode)
 		? TRAIN_CLASSES[headcode[0]]
-		: { type: 'Not a standard headcode', kind: 'other' };
+		: { type: 'Not a standard headcode', short: 'Train', kind: 'other' };
 
 export const el = (tag, className, text) => {
 	const node = document.createElement(tag);
@@ -119,15 +122,48 @@ export const locateSegments = (segmentBerths, places) => {
 export const service = (train) => (train.info?.to ? `${train.info.from} to ${train.info.to}` : '');
 
 // "3 min late", "2 min early", "On time", or '' when no report has come in.
-export const running = (train) => {
-	const late = train.info?.late;
-	if (typeof late !== 'number') return '';
-	return late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : 'On time';
+export const lateness = (late) =>
+	typeof late !== 'number' ? '' : late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : 'On time';
+export const running = (train) => lateness(train.info?.late);
+
+export const plural = (n, word) => `${n.toLocaleString('en-GB')} ${word}${n === 1 ? '' : 's'}`;
+
+// "down" (north) or "up" (south).
+export const heading = (direction) => (direction === 'down' ? 'North' : 'South');
+
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+// Minutes from now until a clock time (HH:MM), negative once it has gone.
+export const minutesUntil = (time) => {
+	const now = new Date();
+	const ahead = (minutesOf(time) - now.getHours() * 60 - now.getMinutes() + 1440) % 1440;
+	return ahead > 720 ? ahead - 1440 : ahead; // either side of midnight
 };
 
-export const setStatus = (state, text) => {
+// Which way a train is going by its timetable, from its times at our places
+// (`at` in trains/info), or null. As booked_direction in passing_log.py.
+export const bookedDirection = (at) => {
+	const places = PLACE_ORDER.filter((place) => at?.[place]);
+	if (places.length < 2) return null;
+	const [south, north] = [places[0], places[places.length - 1]].map((place) => minutesOf(at[place]));
+	return (north - south + 1440) % 1440 < 720 ? 'down' : 'up';
+};
+
+// The header's status: a word or two, then the rest of the sentence, which a
+// phone has no room for. When something is wrong the phone gets it as a line
+// of its own (#status_notice).
+export const setStatus = (state, text, more = '') => {
 	document.body.dataset.state = state;
 	document.getElementById('status_text').textContent = text;
+	const rest = document.getElementById('status_more');
+	rest.textContent = more;
+	// The time of each update isn't worth reading out every 5 seconds.
+	rest.setAttribute('aria-hidden', String(state === 'live'));
+	const notice = document.getElementById('status_notice');
+	if (notice) {
+		notice.hidden = !['offline', 'stale', 'error'].includes(state);
+		notice.textContent = text + more;
+	}
 };
 
 // The layout, with SEG00, SEG01, ... numbered in file order across all lines,
@@ -138,7 +174,7 @@ export const loadLayout = async () => {
 		layout = await fetch('segments.json', { cache: 'no-cache' }).then((r) => r.json());
 	} catch (err) {
 		console.error('Could not load segments.json', err);
-		setStatus('error', 'Couldn’t load the track layout. Reload to try again.');
+		setStatus('error', 'Problem', ': couldn’t load the track layout. Reload to try again.');
 		return null;
 	}
 
@@ -156,74 +192,70 @@ export const headcodeIn = (value) => {
 	return trains.length > 0 ? String(trains[0]) : null;
 };
 
-// --- Train list ---
-const CELL = 'border-t border-rule py-1.5 pr-5 last:pr-0 wide:pr-10';
-
-// Fills the table every page carries under its picture of the line. Each
-// train is { headcode, type, kind, info, location, line }.
-export const renderTrainList = (trains) => {
-	const rows = trains.map((train) => {
-		const row = el('tr');
-		const code = el('td', `${CELL} font-bold tracking-[0.03em] tabular-nums`);
-		const swatch = el('span', 'mr-2 inline-block size-3 bg-kind');
-		swatch.dataset.kind = train.kind;
-		code.append(swatch, train.headcode);
-		row.append(
-			code,
-			el('td', CELL, train.type),
-			el('td', CELL, service(train)),
-			el('td', CELL, train.location),
-			el('td', CELL, train.line),
-			el('td', CELL, running(train)),
-		);
-		return row;
-	});
-
-	document.getElementById('train_count').textContent =
-		rows.length === 0 ? 'No trains on these lines right now'
-		: rows.length === 1 ? '1 train on these lines'
-		: `${rows.length} trains on these lines`;
-	document.getElementById('train_rows').replaceChildren(...rows);
-	document.getElementById('train_table').hidden = rows.length === 0;
-	document.getElementById('trains').hidden = false;
+// Every segment by id, with which line it is on, what it is near, and how many
+// segments are still to go before a train on it reaches HOME: 0 there,
+// negative once past, null if the line never gets there.
+export const describeSegments = ({ layout, idsByLine }) => {
+	const segments = {};
+	for (const { follows, tracks } of ROUTES) {
+		for (const track of tracks) {
+			const { placeAt, locations } = locateSegments(layout[track.line] || [], track.places);
+			const homeIndex = placeAt.indexOf(HOME);
+			const down = track.towards === 'far';
+			// Past Kettering the slow pair only goes to Corby.
+			const kettering = placeAt.indexOf('Kettering');
+			(idsByLine[track.line] || []).forEach((id, index) => {
+				segments[id] = {
+					id,
+					index,
+					follows,
+					lineId: track.line,
+					line: track.name,
+					direction: down ? 'down' : 'up',
+					location: locations[index],
+					atPlace: Boolean(placeAt[index]),
+					onBranch: follows === 'branch' && index > kettering,
+					toHome: homeIndex < 0 ? null : down ? homeIndex - index : index - homeIndex,
+				};
+			});
+		}
+	}
+	return segments;
 };
 
 // --- Live connection ---
-const age = (ms) => {
-	const seconds = Math.round(ms / 1000);
-	return seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
-};
-
-// Connects to the broker and keeps the status line current. `onSegments`
-// gets each trains/segments message ({ SEGxx: { trains: [...] } }) and
-// `onInfo` each trains/info one. Returns false if no broker is configured.
-export const connect = ({ onSegments, onInfo }) => {
+// Connects to the broker and keeps the status in the header current.
+// `onSegments` gets each trains/segments message ({ SEGxx: { trains: [...] } }),
+// `onInfo` each trains/info one and `onNext` each trains/next one. A page that
+// only shows the status needs none of them. Returns false if no broker is configured.
+export const connect = ({ onSegments, onInfo, onNext } = {}) => {
 	let connected = false;
 	let everConnected = false;
 	let lastDataAt = 0;
 
 	const renderStatus = () => {
 		if (!connected) {
-			if (everConnected) setStatus('offline', 'Connection lost. Reconnecting.');
+			if (everConnected) setStatus('offline', 'Offline', ': connection lost, trying again.');
 			else setStatus('connecting', 'Connecting');
 			return;
 		}
 		if (!lastDataAt) {
-			setStatus('waiting', 'Connected. Waiting for the first update.');
+			setStatus('waiting', 'Connected', ', waiting for the first update');
 			return;
 		}
 		const sinceData = Date.now() - lastDataAt;
 		if (sinceData > STALE_AFTER_MS) {
-			setStatus('stale', `No update for ${age(sinceData)}. The tracker may have stopped.`);
+			const age = sinceData < 90_000 ? 'over 30 seconds' : plural(Math.round(sinceData / 60_000), 'minute');
+			setStatus('stale', 'No updates', ` for ${age}. The tracker may have stopped.`);
 		} else {
-			setStatus('live', `Live. Updated ${new Date(lastDataAt).toLocaleTimeString('en-GB')}`);
+			setStatus('live', 'Live', `, updated ${new Date(lastDataAt).toLocaleTimeString('en-GB')}`);
 		}
 	};
 
 	const cfg = window.MQTT_CONFIG || {};
 	if (!cfg.host || !cfg.port) {
 		console.error('MQTT_CONFIG missing host/port');
-		setStatus('error', 'No MQTT broker is configured. Set MQTT_HOST in .env and restart the web server.');
+		setStatus('error', 'Not set up', ': no MQTT broker is configured. Set MQTT_HOST in .env and restart the web server.');
 		return false;
 	}
 
@@ -240,7 +272,9 @@ export const connect = ({ onSegments, onInfo }) => {
 		// Backend publishes one retained topic per line: trains/segments/line_1 .. line_4
 		client.subscribe('trains/segments/+', { qos: 0 });
 		// Retained, keyed by headcode: origin, destination, booked time and lateness.
-		client.subscribe('trains/info', { qos: 0 });
+		if (onInfo) client.subscribe('trains/info', { qos: 0 });
+		// Retained: the next train booked past HOME.
+		if (onNext) client.subscribe('trains/next', { qos: 0 });
 		renderStatus();
 	});
 
@@ -263,12 +297,16 @@ export const connect = ({ onSegments, onInfo }) => {
 		if (!data || typeof data !== 'object') return;
 
 		if (topic === 'trains/info') {
-			onInfo(data);
+			onInfo?.(data);
+			return;
+		}
+		if (topic === 'trains/next') {
+			onNext?.(data);
 			return;
 		}
 
 		lastDataAt = Date.now();
-		onSegments(data);
+		onSegments?.(data);
 		renderStatus();
 	});
 

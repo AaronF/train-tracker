@@ -10,6 +10,8 @@ import Foundation
 struct Train: Equatable, Sendable, Decodable {
 	var headcode: String
 	var line: String?
+	/// The way it is booked to go: "northbound" or "southbound".
+	var direction: String?
 	var from: String?
 	var to: String?
 	/// Booked and expected times at the board's place, HH:MM.
@@ -22,7 +24,7 @@ struct Train: Equatable, Sendable, Decodable {
 	var callsHere: Bool?
 
 	enum CodingKeys: String, CodingKey {
-		case headcode, line, from, to, due, expected, late
+		case headcode, line, direction, from, to, due, expected, late
 		case segmentsToGo = "segments_to_go"
 		case callsHere = "calls_here"
 	}
@@ -36,13 +38,16 @@ struct BoardRow: Equatable, Sendable {
 	var status: String
 	/// At the place now, passing or calling.
 	var passing = false
+	/// "North" or "South". nil if the server didn't say.
+	var direction: String?
 
-	init(_ position: String, _ headcode: String?, _ description: String, _ status: String, passing: Bool = false) {
+	init(_ position: String, _ headcode: String?, _ description: String, _ status: String, passing: Bool = false, direction: String? = nil) {
 		self.position = position
 		self.headcode = headcode
 		self.description = description
 		self.status = status
 		self.passing = passing
+		self.direction = direction
 	}
 }
 
@@ -70,6 +75,7 @@ func trainType(_ headcode: String) -> String {
 }
 
 private let ordinals = ["1st", "2nd"]
+private let headings = ["northbound": "North", "southbound": "South"]
 
 /// What get_trains_now answers.
 struct Board: Equatable, Sendable, Decodable {
@@ -99,7 +105,7 @@ struct Board: Equatable, Sendable, Decodable {
 	private func row(_ position: String, _ train: Train, _ status: String, passing: Bool = false) -> BoardRow {
 		let service = train.to.map { to in train.from.map { "\($0) to \(to)" } ?? "To \(to)" }
 		let kind = [trainType(train.headcode), train.line].compactMap(\.self).joined(separator: ", ")
-		return BoardRow(position, train.headcode, service ?? kind, status, passing: passing)
+		return BoardRow(position, train.headcode, service ?? kind, status, passing: passing, direction: train.direction.flatMap { headings[$0] })
 	}
 
 	// A train's time at the place when known, as a departure board would give

@@ -44,7 +44,7 @@ class BoardTest {
 		assertEquals(
 			listOf(
 				BoardRow("Now", null, "No train passing", ""),
-				BoardRow("1st", "1D61", "London St Pancras to Nottingham", "Due 18:01"),
+				BoardRow("1st", "1D61", "London St Pancras to Nottingham", "Due 18:01", direction = "North"),
 			),
 			rows,
 		)
@@ -89,6 +89,22 @@ class BoardTest {
 		val rows = board.rows()
 		assertEquals(listOf("Now", "1st"), rows.map { it.position })
 		assertEquals("6M21", rows.last().headcode)
+	}
+
+	@Test
+	fun rowsSayWhichWayTheTrainIsHeading() {
+		// 1C55 is on the Up Fast, so southbound. 6M21 is on it too, but booked
+		// from Kettering to Market Harborough: wrong line, still northbound.
+		val board = board()
+		board.apply("trains/segments/line_1", seg("SEG10", "1D61"))
+		board.apply("trains/segments/line_2", """{"SEG26": {"trains": ["1C55"]}, "SEG27": {"trains": ["6M21"]}}""")
+		board.apply("trains/info", """{"6M21": {"from": "A", "to": "B", "due": "00:05", "at": {"Kettering": "23:58", "Market Harborough": "00:12"}}}""")
+
+		val rows = board.rows()
+		assertEquals(listOf("North", "South", "North"), rows.map { it.direction })
+		assertEquals("1D61 North", rows[0].train())
+		assertEquals("Now  1D61 North  Express passenger, Down Fast  Passing", rows[0].line())
+		assertEquals("Now  No train passing", BoardRow("Now", null, "No train passing", "").line())
 	}
 
 	@Test

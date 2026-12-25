@@ -72,3 +72,18 @@ private func board(_ trains: Train...) -> Board {
 	#expect(trainType("X096") == "Not a standard headcode")
 	#expect(trainType("1d61") == "Not a standard headcode")
 }
+
+@Test func aRowSaysWhichWayTheTrainIsHeading() {
+	let rows = board(
+		Train(headcode: "6D34", direction: "northbound", segmentsToGo: 0),
+		Train(headcode: "1C32", direction: "southbound", segmentsToGo: 4),
+		Train(headcode: "1F25", segmentsToGo: 9)
+	).rows()
+	#expect(rows.map(\.direction) == ["North", "South", nil])
+}
+
+@Test func theDirectionIsReadFromTheServersAnswer() throws {
+	let answer = #"{"place": "Desborough", "live": true, "trains": [{"headcode": "6D34", "direction": "northbound", "segments_to_go": 0}]}"#
+	let board = try JSONDecoder().decode(Board.self, from: Data(answer.utf8))
+	#expect(board.rows()[0] == BoardRow("Now", "6D34", "Freight, up to 60 mph", "Passing", passing: true, direction: "North"))
+}

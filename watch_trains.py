@@ -62,6 +62,10 @@ STATUS_INTERVAL_SECONDS = int(os.getenv("STATUS_INTERVAL_SECONDS", "600"))
 TRAIN_INFO = os.getenv("TRAIN_INFO", "1").lower() in ("1", "true", "yes")
 SCHEDULE_FILES = [f.strip() for f in os.getenv("SCHEDULE_FILES", "CIF_EM_TOC_FULL_DAILY,CIF_FREIGHT_FULL_DAILY").split(",") if f.strip()]
 MQTT_INFO_TOPIC = "trains/info"
+# The next train booked past Desborough, for the web page's board when none is
+# about. Worked out again this often.
+MQTT_NEXT_TOPIC = "trains/next"
+NEXT_INTERVAL_SECONDS = 60
 
 # A row for every train past Desborough in DATA_DIR/passings.db (see
 # passing_log.py), for working out busy times. Saved in one batch every
@@ -541,6 +545,15 @@ def build_info_payload(segments: dict[str, Any], info: "train_info.TrainInfo") -
     return payload
 
 
+def build_next_payload(info: "train_info.TrainInfo") -> dict[str, Any]:
+    """The next train booked past Desborough and which way it runs, or {} if none is known."""
+    found = info.next_home()
+    if found is None:
+        return {}
+    direction = passing_log.booked_direction(found.pop("at"))
+    return dict(found, direction=direction) if direction else found
+
+
 def log_status(stomp_conn: "stomp.Connection | None", mqtt_client: mqtt.Client, listener: Listener) -> None:
     frames, moves, bad = listener.frames, listener.moves, listener.bad
     listener.frames = listener.moves = listener.bad = 0
@@ -578,6 +591,7 @@ def main() -> None:
     stomp_conn = None  # made by ensure_stomp_connection, a new one for every connect
     stomp_retry = new_retry_state()
     next_status_at = time.time() + STATUS_INTERVAL_SECONDS
+    next_booked_at = 0.0
 
     # `docker stop` sends SIGTERM, which by default ends Python without
     # running `finally`, so unsaved passings would be lost on every update.
@@ -602,6 +616,9 @@ def main() -> None:
                     publish_snapshot(mqtt_client, SEGMENTS)
                     if info is not None:
                         mqtt_client.publish(MQTT_INFO_TOPIC, json.dumps(build_info_payload(SEGMENTS, info)), qos=0, retain=True)
+                        if time.time() >= next_booked_at:
+                            mqtt_client.publish(MQTT_NEXT_TOPIC, json.dumps(build_next_payload(info)), qos=0, retain=True)
+                            next_booked_at = time.time() + NEXT_INTERVAL_SECONDS
                 except Exception as exc:
                     logging.error("mqtt_publish_failed error=%s", exc)
             else:

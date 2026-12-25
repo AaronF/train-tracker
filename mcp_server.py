@@ -30,7 +30,7 @@ import paho.mqtt.client as mqtt
 import busy
 import segment_maker
 import unusual
-from passing_log import DB_NAME, DIRECTIONS, HOME, KINDS, PLACE_ORDER, PLACES
+from passing_log import DB_NAME, DIRECTIONS, HOME, KINDS, PLACE_ORDER, PLACES, booked_direction
 from train_info import LONDON
 
 # Only tools are used, and those are unchanged across these versions. A client
@@ -303,15 +303,6 @@ def _plus_minutes(clock: str, minutes: int) -> str:
     return f"{total // 60:02}:{total % 60:02}"
 
 
-def _booked_direction(at: dict[str, str]) -> Optional[str]:
-    """Which way a train is going by its timetable, from its times at our places."""
-    places = [p for p in PLACE_ORDER if at.get(p)]
-    if len(places) < 2:
-        return None
-    south, north = (int(at[p][:2]) * 60 + int(at[p][3:]) for p in (places[0], places[-1]))
-    return "down" if (north - south) % (24 * 60) < 12 * 60 else "up"  # it may run past midnight
-
-
 def trains_now(args: dict[str, Any]) -> dict[str, Any]:
     place = _choice(args, "place", PLACE_ORDER, HOME)
     state = read_live()
@@ -331,7 +322,7 @@ def trains_now(args: dict[str, Any]) -> dict[str, Any]:
             # London can end its run in Corby's southbound platform. It would
             # then seem to be heading for every place it has just been to.
             direction, to_go = DIRECTIONS[where["line"]], where["to_go"]
-            booked = _booked_direction(at)
+            booked = booked_direction(at)
             if booked and booked != direction:
                 direction, to_go = booked, None if to_go is None else -to_go
             train = {

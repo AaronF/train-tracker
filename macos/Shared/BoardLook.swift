@@ -72,14 +72,14 @@ struct BoardTable: View {
 						.frame(width: size * Look.advance * 3, alignment: .leading)
 					if let headcode = row.headcode {
 						if wide {
-							Text(headcode)
+							Text(train(headcode, row)).lineLimit(1).fixedSize()
 							Text(row.description).lineLimit(1).fixedSize()
 							Spacer(minLength: size)
 							status(row)
 						} else {
 							VStack(alignment: .leading, spacing: 0) {
 								HStack(alignment: .firstTextBaseline) {
-									Text(headcode)
+									Text(train(headcode, row)).lineLimit(1).fixedSize()
 									Spacer(minLength: size)
 									status(row)
 								}
@@ -94,6 +94,11 @@ struct BoardTable: View {
 			}
 		}
 		.foregroundStyle(Look.amber)
+	}
+
+	/// "6D34 North"
+	private func train(_ headcode: String, _ row: BoardAttributes.Row) -> String {
+		[headcode, row.direction].compactMap(\.self).joined(separator: " ")
 	}
 
 	private func status(_ row: BoardAttributes.Row) -> some View {

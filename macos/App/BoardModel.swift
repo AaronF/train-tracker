@@ -19,7 +19,7 @@ struct Snapshot: Equatable {
 			station: place.rawValue,
 			link: link,
 			rows: rows.map {
-				BoardAttributes.Row(position: $0.position, headcode: $0.headcode, description: $0.description, status: $0.status, passing: $0.passing)
+				BoardAttributes.Row(position: $0.position, headcode: $0.headcode, direction: $0.direction, description: $0.description, status: $0.status, passing: $0.passing)
 			},
 			chip: rows.chip(),
 			passing: rows.lead()?.passing ?? false,

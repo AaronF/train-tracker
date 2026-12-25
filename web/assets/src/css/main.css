@@ -1,5 +1,5 @@
 @import "tailwindcss" source("../../..");
-/* The map page (map.html). Its own rules are at the end of this file. */
+/* The map on the Live page. Its own rules are at the end of this file. */
 @import "leaflet/dist/leaflet.css";
 
 /*
@@ -8,9 +8,9 @@
  * headcode. Type is the Helvetica that British Rail's Rail Alphabet was
  * drawn from, so nothing has to be downloaded.
  *
- * Page layout and type are Tailwind utilities in index.html and main.js.
- * This file holds the theme, and the track geometry utilities can't express
- * cleanly (rails, platforms, arrow-pointed train markers).
+ * Page layout and type are Tailwind utilities in the HTML and the scripts.
+ * This file holds the theme, and what utilities can't express cleanly (the
+ * board's columns, arrow-pointed train markers, the shaded table).
  */
 
 /* --- Theme --------------------------------------------------------------- */
@@ -23,9 +23,8 @@
 	--color-led-amber: #ffb000;
 	--color-led-green: #6ee03c;
 
-	/* Below this the diagram runs north-up, one column per track; from here
-	   it runs left to right. Seventeen segments can't hold a headcode across
-	   a phone. */
+	/* Below this is a phone: the menu along the bottom, lists for tables, and
+	   the list, diagram and map one at a time. main.js has the same number. */
 	--breakpoint-wide: 54rem;
 }
 
@@ -50,8 +49,9 @@
 	--panel: #dde2de;
 	--rail: #30383b;
 	--ink: #15191b;
-	--muted: #556064;
+	--muted: #4f595d;
 	--rule: #b7c0bb;
+	--picked: #cdd5d0; /* the picked train's row, and rows under the pointer */
 	--platform: #8b9690;
 	--lamp-housing: #15191b;
 	/* Train markers by type. Express keeps the crimson lake. All take white text. */
@@ -61,9 +61,9 @@
 	--kind-empty: #5b4a8a;
 	--kind-other: #454f53;
 
-	/* Busy-times page. A one-hue blue ramp for "how many": lightest the
-	   fewest, darkest the busiest, in both themes. The bars take the middle
-	   of the same ramp. */
+	/* Busy times. A one-hue blue ramp for "how many". Busier always stands
+	   further from the page: darker on light, brighter on dark. Each shade has
+	   the text colour that reads on it. The bars take the middle of the ramp. */
 	--seq-0: #cce3fd;
 	--seq-1: #9dc8f7;
 	--seq-2: #6aabf1;
@@ -71,12 +71,9 @@
 	--seq-4: #2370cd;
 	--seq-5: #1757ac;
 	--seq-6: #0e3d7e;
+	--on-seq-low: #0c1114; /* on 0 to 3 */
+	--on-seq-high: #ffffff; /* on 4 to 6 */
 	--bar: #2370cd;
-
-	--seg-gap: 3px;
-	--seg-length: 1.875rem; /* one segment, along the track, when north-up */
-	--rail-weight: 4px;
-	--point: 7px; /* depth of the arrow point on a train marker */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -86,6 +83,7 @@
 		--ink: #eef1ef;
 		--muted: #9ca7aa;
 		--rule: #333c40;
+		--picked: #242c2f;
 		--platform: #b9c2c5;
 		--lamp-housing: #000000;
 		--kind-express: #c0364a;
@@ -93,6 +91,15 @@
 		--kind-freight: #9a6a0c;
 		--kind-empty: #7a66b8;
 		--kind-other: #5f6b70;
+		--seq-0: #1c3854;
+		--seq-1: #1c4c80;
+		--seq-2: #1d5fb0;
+		--seq-3: #2370cd;
+		--seq-4: #338ced;
+		--seq-5: #6aabf1;
+		--seq-6: #b5d6fa;
+		--on-seq-low: #ffffff;
+		--on-seq-high: #0c1114;
 		--bar: #338ced;
 	}
 }
@@ -102,6 +109,124 @@
 [data-kind="freight"] { --kind: var(--kind-freight); }
 [data-kind="empty"] { --kind: var(--kind-empty); }
 [data-kind="other"] { --kind: var(--kind-other); }
+
+@layer base {
+	button, summary, select { cursor: pointer; }
+	button { touch-action: manipulation; }
+	:focus-visible { outline: 3px solid #2370cd; outline-offset: 2px; }
+}
+
+/* --- Every page ----------------------------------------------------------- */
+
+@layer components {
+	/* Along the top; on a phone, a bar fixed to the bottom of the screen. */
+	.site-nav {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: 1100; /* over the map, whose own layers go up to 1000 */
+		display: flex;
+		padding-bottom: env(safe-area-inset-bottom);
+		border-top: 1px solid var(--rule);
+		background: var(--panel);
+
+		@variant wide {
+			position: static;
+			gap: 0.25rem;
+			padding: 0;
+			border: 0;
+		}
+	}
+
+	.nav-link {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		min-height: 3.75rem;
+		color: var(--muted);
+
+		&:hover { color: var(--ink); }
+
+		&[aria-current] {
+			box-shadow: inset 0 5px 0 var(--ink);
+			color: var(--ink);
+			font-weight: 700;
+		}
+
+		@variant wide {
+			flex: none;
+			min-height: 3.25rem;
+			padding: 0 0.875rem;
+
+			&[aria-current] { box-shadow: inset 0 -5px 0 var(--ink); }
+		}
+	}
+
+	/* Buttons side by side, one of them pressed. */
+	.segmented {
+		display: inline-flex;
+		flex-wrap: wrap;
+		border: 1px solid var(--rule);
+		border-radius: 0.375rem;
+		padding: 2px;
+	}
+
+	.filter-button {
+		flex: 1 0 auto;
+		min-height: 2.75rem;
+		border-radius: 0.25rem;
+		padding: 0 0.875rem;
+		color: var(--muted);
+
+		@variant wide { min-height: 2.5rem; }
+
+		&:hover { color: var(--ink); }
+
+		&[aria-pressed="true"] {
+			background: var(--ink);
+			color: var(--panel);
+		}
+	}
+
+	/* A reason on the Unusual page. */
+	.chip {
+		min-height: 2.75rem;
+		border: 1px solid var(--rule);
+		border-radius: 0.375rem;
+		padding: 0 0.875rem;
+		font-variant-numeric: tabular-nums;
+
+		&[aria-pressed="true"] {
+			border-color: var(--ink);
+			background: var(--ink);
+			color: var(--panel);
+		}
+	}
+
+	.train-table {
+		border-collapse: separate;
+		border-spacing: 0;
+
+		& tbody tr:last-child > * { border-bottom-width: 0 !important; }
+
+		& tbody tr:hover,
+		& .picked { background: var(--picked); }
+	}
+
+	/* Where an unusual train was seen. */
+	.seen-dot {
+		display: inline-block;
+		width: 11px;
+		height: 11px;
+		border: 1px solid var(--rule);
+		border-radius: 50%;
+
+		&.seen {
+			border-color: var(--ink);
+			background: var(--ink);
+		}
+	}
+}
 
 /* --- Departure board ------------------------------------------------------ */
 
@@ -118,37 +243,83 @@
 	/* The glow of lit LEDs. */
 	.led { text-shadow: 0 0 0.35em color-mix(in srgb, currentColor 55%, transparent); }
 
-	/* Positions are only trustworthy while updates are arriving. */
-	body:not([data-state="live"]) .board-rows { opacity: 0.4; }
-}
-
-/* --- Track geometry ------------------------------------------------------
-   Written north-up first (each track a column, south at the bottom), then
-   turned left-to-right at the `wide` breakpoint. data-towards on the track
-   is "far" (northbound) or "near" (southbound). */
-
-@layer components {
-	/* A stretch of track: the segments before, at, or between named places.
-	   --share is how many segments long it is drawn, taken from whichever
-	   track of the pair has more, so places line up across the pair. */
-	.stretch {
-		position: relative;
-		display: flex;
-		flex: none;
-		flex-direction: column-reverse;
-		gap: var(--seg-gap);
-		height: calc(var(--share) * var(--seg-length) + (var(--share) - 1) * var(--seg-gap));
+	/* Position, headcode, direction, service, minutes away, time. The rows
+	   share their columns. On a phone the service has a line of its own. */
+	.board-rows {
+		display: grid;
+		grid-template-columns: repeat(3, auto) 1fr repeat(2, auto);
+		column-gap: 1ch;
+		row-gap: 0.75rem;
 
 		@variant wide {
-			flex: var(--share) 1 calc((var(--share) - 1) * var(--seg-gap));
-			flex-direction: row;
-			min-width: 0;
-			height: auto;
+			column-gap: 1.2ch;
+			row-gap: 0.375rem;
+		}
+
+		/* Positions are only trustworthy while updates are arriving. */
+		body:not([data-state="live"]) & { opacity: 0.4; }
+	}
+
+	.board-row {
+		display: grid;
+		grid-column: 1 / -1;
+		grid-template-columns: subgrid;
+		align-items: baseline;
+		text-align: left;
+		letter-spacing: inherit;
+	}
+
+	.board-message { grid-column: 2 / -1; }
+
+	.board-service {
+		grid-column: 1 / -1;
+		grid-row: 2;
+
+		@variant wide {
+			grid-column: 4;
+			grid-row: 1;
 		}
 	}
 
-	.places .stretch {
-		@variant wide { height: 1.5rem; }
+	.board-minutes { grid-column: 5; text-align: right; white-space: nowrap; }
+	.board-time { grid-column: 6; text-align: right; white-space: nowrap; }
+}
+
+/* --- Track diagram --------------------------------------------------------
+   Everything is placed in pixels by lib/diagram.js. */
+
+@layer components {
+	.diagram {
+		position: relative;
+
+		& > * { position: absolute; }
+	}
+
+	.diagram-rail { background: var(--rail); }
+
+	.diagram-platform {
+		background: var(--platform);
+
+		/* A place with no station gets a broken platform. */
+		&.no-station { background: repeating-linear-gradient(to right, var(--platform) 0 4px, transparent 4px 8px); }
+	}
+
+	.diagram-note {
+		color: var(--muted);
+		font-size: 0.8125rem;
+		line-height: 1.4;
+	}
+
+	.diagram-place {
+		translate: -50% 0;
+		white-space: nowrap;
+
+		&.plain {
+			margin-top: -2px;
+			font-size: 1.0625rem;
+			font-weight: 700;
+			line-height: 1.4;
+		}
 	}
 
 	/* A station name as a plain station nameplate in Gill Sans capitals. It
@@ -158,139 +329,50 @@
 		background: var(--ink);
 		color: var(--panel);
 		font-family: "Gill Sans", "Gill Sans MT", "Gill Sans Nova", var(--font-sans);
-		font-size: 0.75rem;
+		font-size: 0.8125rem;
 		font-weight: 600;
 		line-height: 1.25rem;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 	}
 
-	/* The arrow at the end a train enters from. */
-	.entry {
-		background: var(--muted);
-		clip-path: polygon(15% 0, 85% 50%, 15% 100%);
-		rotate: -90deg;
-
-		[data-towards="near"] > & { rotate: 90deg; }
-
-		@variant wide {
-			rotate: none;
-
-			[data-towards="near"] > & { rotate: 180deg; }
-		}
-	}
-
-	.seg {
-		position: relative;
-		flex: 1 1 0;
-		min-width: 0;
-		min-height: 0;
-
-		@variant wide { height: 1.625rem; }
-
-		/* The rail. */
-		&::before {
-			content: "";
-			position: absolute;
-			top: 0;
-			bottom: 0;
-			left: 50%;
-			width: var(--rail-weight);
-			translate: -50% 0;
-			background: var(--rail);
-
-			@variant wide {
-				top: 50%;
-				bottom: auto;
-				left: 0;
-				right: 0;
-				width: auto;
-				height: var(--rail-weight);
-				translate: 0 -50%;
-			}
-		}
-	}
-
-	/* A platform beside the track marks the segment a named place is in. It
-	   sits just outside the segment, on the outer side of each track of the
-	   pair, so it stays visible with a train alongside. */
-	.seg.place::after {
-		content: "";
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		left: -0.5rem;
-		width: 0.3125rem;
-		background: var(--platform);
-
-		@variant wide {
-			top: -0.5rem;
-			bottom: auto;
-			left: 0;
-			right: 0;
-			width: auto;
-			height: 0.3125rem;
-		}
-	}
-
-	/* A place with no station gets a broken platform. */
-	.seg.place.no-station::after {
-		background: repeating-linear-gradient(to bottom, var(--platform) 0 3px, transparent 3px 6px);
-
-		@variant wide {
-			background: repeating-linear-gradient(to right, var(--platform) 0 4px, transparent 4px 8px);
-		}
-	}
-
-	[data-towards="near"] .seg.place::after {
-		left: auto;
-		right: -0.5rem;
-
-		@variant wide {
-			top: auto;
-			bottom: -0.5rem;
-			left: 0;
-			right: 0;
-		}
-	}
-
-	/* The train in a segment: a block in its type colour, pointed the way it
-	   is travelling. Hidden until the segment is occupied. */
-	.train {
-		display: none;
-		position: absolute;
-		inset: 0;
+	/* A train: a block in its type colour, pointed the way it is travelling. */
+	.diagram-train {
+		--point: 8px;
 		z-index: 1;
-		align-items: center;
-		justify-content: center;
-		overflow: hidden;
-		background: var(--kind, var(--kind-other));
+		height: 30px;
+		transition: left 1s ease-in-out, top 1s ease-in-out, width 1s ease-in-out;
 
-		.occupied > & { display: flex; }
+		@media (prefers-reduced-motion: reduce) { transition: none; }
 
-		/* Positions are only trustworthy while updates are arriving. */
+		&[aria-pressed="true"] {
+			z-index: 2;
+			filter: drop-shadow(0 0 1.5px var(--ink)) drop-shadow(0 0 2px var(--ink));
+		}
+
 		body:not([data-state="live"]) & { opacity: 0.4; }
 
-		[data-towards="far"] & {
-			padding: var(--point) 0 0;
-			clip-path: polygon(0 var(--point), 50% 0, 100% var(--point), 100% 100%, 0 100%);
+		& span {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			height: 100%;
+			background: var(--kind, var(--kind-other));
+			color: #fff;
+			font-size: 0.875rem;
+			font-weight: 700;
+			letter-spacing: 0.03em;
+			font-variant-numeric: tabular-nums;
 		}
 
-		[data-towards="near"] & {
-			padding: 0 0 var(--point);
-			clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--point)), 50% 100%, 0 calc(100% - var(--point)));
+		&[data-direction="down"] span {
+			padding-right: var(--point);
+			clip-path: polygon(0 0, calc(100% - var(--point)) 0, 100% 50%, calc(100% - var(--point)) 100%, 0 100%);
 		}
 
-		@variant wide {
-			[data-towards="far"] & {
-				padding: 0 var(--point) 0 0;
-				clip-path: polygon(0 0, calc(100% - var(--point)) 0, 100% 50%, calc(100% - var(--point)) 100%, 0 100%);
-			}
-
-			[data-towards="near"] & {
-				padding: 0 0 0 var(--point);
-				clip-path: polygon(var(--point) 0, 100% 0, 100% 100%, var(--point) 100%, 0 50%);
-			}
+		&[data-direction="up"] span {
+			padding-left: var(--point);
+			clip-path: polygon(var(--point) 0, 100% 0, 100% 100%, var(--point) 100%, 0 50%);
 		}
 	}
 }
@@ -298,108 +380,94 @@
 /* --- Busy times page (busy.html) ----------------------------------------- */
 
 @layer components {
-	.filter-button {
-		border-radius: 0.25rem;
-		padding: 0.25rem 0.75rem;
-		color: var(--muted);
+	/* A row per weekday, a column per hour, then the day's total. Squares get a
+	   2px gap of panel between them, so neighbouring shades stay apart. */
+	.heat-table {
+		width: 100%;
+		min-width: 61.25rem;
+		table-layout: fixed;
+		border-collapse: separate;
+		border-spacing: 2px;
 
-		&:hover { color: var(--ink); }
-
-		&[aria-pressed="true"] {
-			background: var(--ink);
-			color: var(--panel);
+		& th {
+			color: var(--muted);
+			font-size: 0.8125rem;
+			font-weight: 400;
+			text-align: center;
 		}
-	}
 
-	/* Weekday rows, one column per hour. Squares get a 2px gap of panel
-	   between them, so neighbouring shades stay apart. */
-	.heat-grid {
-		display: grid;
-		grid-template-columns: 2.25rem repeat(24, minmax(0, 1fr));
-		gap: 2px;
-		align-items: center;
-	}
+		& thead th { padding-bottom: 0.375rem; }
 
-	.heat-hour,
-	.heat-day {
-		color: var(--muted);
-		font-size: 0.75rem;
-		line-height: 1;
-		font-variant-numeric: tabular-nums;
-	}
+		/* Stays put while a phone scrolls the hours. */
+		& .heat-day {
+			position: sticky;
+			left: 0;
+			z-index: 1;
+			width: 3.25rem;
+			background: var(--panel);
+			text-align: left;
+		}
 
-	.heat-hour { padding-bottom: 0.25rem; white-space: nowrap; }
+		& .heat-total { width: 6rem; text-align: right; }
+		& td.heat-total { font-size: 1.0625rem; font-weight: 700; line-height: 1.1; }
+	}
 
 	.heat-cell {
-		aspect-ratio: 1;
-		max-height: 2.5rem;
+		height: 2.375rem;
 		border-radius: 2px;
+		box-shadow: inset 0 0 0 1px var(--rule);
+		color: var(--on-seq-low);
+		font-size: 0.875rem;
+		text-align: center;
 		cursor: default;
 
-		&:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+		&[data-step] { box-shadow: none; }
+		&[data-step="0"] { background: var(--seq-0); }
+		&[data-step="1"] { background: var(--seq-1); }
+		&[data-step="2"] { background: var(--seq-2); }
+		&[data-step="3"] { background: var(--seq-3); }
+		&[data-step="4"] { background: var(--seq-4); color: var(--on-seq-high); }
+		&[data-step="5"] { background: var(--seq-5); color: var(--on-seq-high); }
+		&[data-step="6"] { background: var(--seq-6); color: var(--on-seq-high); }
+		&:hover { outline: 2px solid var(--ink); }
 
-		/* The darkest (busiest) blues sit close to a dark panel: a faint edge
-		   keeps each square apart from it. */
-		@media (prefers-color-scheme: dark) {
-			box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
-		}
+		/* No data yet: striped, so it never reads as "no trains". */
+		&.striped { background: repeating-linear-gradient(45deg, var(--rule) 0 1px, transparent 1px 5px); }
 	}
 
-	/* No data yet: hatched, so it never reads as "no trains". */
-	.heat-none {
-		background: repeating-linear-gradient(45deg, var(--rule) 0 1px, transparent 1px 5px);
-		box-shadow: inset 0 0 0 1px var(--rule);
-	}
-
-	/* The year: a column per week, a row per weekday. Squares shrink with the
-	   screen down to a floor, then the calendar scrolls sideways. */
-	.cal-grid {
-		--cal-cell: clamp(0.625rem, calc((100vw - 7rem) / 54), 1.125rem);
+	.day-bars {
 		display: grid;
-		grid-auto-flow: column;
-		grid-template-rows: 1rem repeat(7, var(--cal-cell));
-		grid-template-columns: 2.25rem;
-		grid-auto-columns: var(--cal-cell);
-		gap: 2px;
-		align-items: center;
-		width: max-content;
-	}
+		grid-template-columns: repeat(var(--days), minmax(2.25rem, 1fr));
+		gap: 0.25rem;
 
-	.cal-month {
-		align-self: start;
-		color: var(--muted);
-		font-size: 0.75rem;
-		line-height: 1;
-		white-space: nowrap;
-	}
-
-	.cal-cell {
-		width: var(--cal-cell);
-		height: var(--cal-cell);
-		border-radius: 2px;
-
-		&:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
-
-		@media (prefers-color-scheme: dark) {
-			box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+		& li {
+			display: flex;
+			flex-direction: column;
+			justify-content: flex-end;
+			height: 11.875rem;
+			text-align: center;
 		}
-	}
-
-	/* Before logging started, or a day the tracker was off: an outline only. */
-	.cal-empty {
-		box-shadow: inset 0 0 0 1px var(--rule);
-		opacity: 0.6;
 	}
 
 	.day-bar {
-		display: inline-block;
-		min-width: 2px;
-		height: 0.875rem;
-		border-radius: 0 4px 4px 0;
+		margin-top: 3px;
+		border-radius: 2px 2px 0 0;
 		background: var(--bar);
+
+		&.striped {
+			background: repeating-linear-gradient(45deg, var(--bar) 0 2px, transparent 2px 6px);
+			box-shadow: inset 0 0 0 1px var(--bar);
+		}
 	}
 
-	.heat-tip {
+	.day-name {
+		margin-top: 5px;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		line-height: 1.25;
+	}
+
+	.tip {
 		position: fixed;
 		z-index: 10;
 		max-width: 17rem;
@@ -414,7 +482,7 @@
 	}
 }
 
-/* --- Map page (map.html) --------------------------------------------------
+/* --- Map (lib/map.js) -----------------------------------------------------
    Leaflet's stylesheet is not in a layer, so neither are these: they have to
    come after it to win. */
 
@@ -449,7 +517,7 @@
 	fill-opacity: 1;
 }
 
-/* map.js pushes each name off the line with `translate`. */
+/* map.js stands each name beside the line with `translate`. */
 .map-place {
 	position: absolute;
 	top: 0;

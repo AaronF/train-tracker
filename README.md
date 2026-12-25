@@ -11,10 +11,10 @@ This project has 2 runtime parts:
 
 2. `app.py` (web server)
 - Serves the UI from `web/` on port `1857`
-- `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and render the 4 lines as a track diagram
-- `web/map.html` + `web/assets/dist/js/map.js` show the same trains on a map (see [Map](#map))
+- `web/index.html` + `web/assets/dist/js/main.js` connect to MQTT over WebSocket and show the Desborough board, the trains on a track diagram or a map (see [Live page](#live-page)), and a list of them
+- `web/busy.html` and `web/unusual.html` show what has been recorded (see [Busy times](#busy-times) and [Unusual trains](#unusual-trains))
 
-`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, stops, booked times at each place and lateness to the retained MQTT topic `trains/info`. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
+`train_info.py` adds who each train is. It downloads Network Rail's daily SCHEDULE files (East Midlands Railway and freight by default) and listens to the Train Movements topic on the same account, then publishes origin, destination, stops, booked times at each place and lateness to the retained MQTT topic `trains/info`. The next passenger or other timetabled train booked past Desborough, up to a week ahead, goes to `trains/next`, for the board to show when nothing is about. Set `TRAIN_INFO=0` to turn it off, or `SCHEDULE_FILES` to a comma-separated list of file types to change what is downloaded.
 
 ## Setup
 
@@ -102,6 +102,7 @@ The rest of the web server has no sign-in, and `/assets/config.js` gives out the
 - It only runs at home: on Wi-Fi with the broker answering, or on a VPN that reaches the broker. It never tries bare mobile data. It stops when that network drops and a scheduled check starts it again when the phone is back.
 - It disconnects while the screen is off, so the backend's 5-second publishes don't keep waking the phone. The topics are retained, so the board is current again a moment after the screen comes on.
 - The broker details are read from `.env` at build time and end up inside the APK, so don't share the APK.
+- The widget is 4 × 3 cells. Made shorter, it puts each train on one line.
 - The board logic in `android/app/src/main/java/.../Board.kt` is a port of the board in `web/assets/src/js/main.js`. Keep the two in step.
 
 Build, test and install over USB (needs Android Studio's SDK and JDK):
@@ -129,6 +130,7 @@ It asks the tracker's `/mcp` endpoint (see [Asking Claude about the trains](#ask
 - Closing the window leaves the board in the menu bar. Quit the app (⌘Q with its window open), or turn off "Show the board in the menu bar", to remove it. "Open at login" starts it with the Mac, with no window.
 - The app is signed without an Apple developer account, so each newly installed build is a stranger to macOS and it asks about your location again. That is also why the token is not in the keychain: macOS asked for the Mac's password every time the app read its own item.
 - It is a menu bar app: it is in the Dock only while one of its windows is open, unless "Keep Train Tracker in the Dock" is on. To get the window back, open the app again or click the board that drops down from the menu bar.
+- Each row says which way the train is booked to go, North or South.
 - The rows and their wording in `macos/Board/Board.swift` match the board in `web/assets/src/js/main.js` and `Board.kt` in the Android app. Keep the three in step, and `Board.swift` with `get_trains_now` in `mcp_server.py`, which it reads.
 
 Build and install (needs Xcode 27.3 or later):
@@ -156,7 +158,7 @@ The Xcode project is written by hand. The folders `App`, `Board`, `BoardActivity
 - Rows are held in memory and saved in one batch every 2 minutes (`PASSING_FLUSH_SECONDS`) and when the container stops (including Unraid restarts and updates), to keep writes to the cache SSD down. A crash, power cut or `docker kill` loses at most the unsaved batch. A row from a rename in place is held up to 3 minutes before it is saved, in case it is renamed again.
 - `DATA_DIR` moves the file; `DATA_DIR=off` stops logging.
 
-The web server shows the figures at `http://localhost:1857/busy` (linked from the header): a weekday × hour heatmap, trains a day, a calendar of trains each day over the last year (days with less than 22 hours recorded are hatched) and the busiest hours, for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
+The web server shows the figures at `http://localhost:1857/busy` (linked from the header): the busiest and quietest hours, a weekday × hour table with the trains in a whole day, and the trains each day a month at a time (days with less than 22 hours recorded are striped), for any place and for all trains, passenger or freight. The filters are kept in the URL (`/busy?place=Kettering&kind=freight`). The same summary is at `/api/busy?place=...&kind=all|passenger|freight`, and in the terminal:
 
 ```bash
 python3 busy.py                      # Desborough: trains a day per weekday, and a weekday x hour grid
@@ -173,7 +175,7 @@ SELECT place, weekday, hour, COUNT(*) FROM passings GROUP BY place, weekday, hou
 
 ## Unusual trains
 
-`http://localhost:1857/unusual` (linked from the header) is a log of the trains out of the ordinary, newest first, a day at a time: the last week, month or year. It is worked out from `passings.db` each time the page loads, so it needs no extra storage and reaches back as far as the busy times do. The rows of one headcode at each place are one run of that train, and a run is unusual if it is:
+`http://localhost:1857/unusual` (linked from the header) is a log of the trains out of the ordinary, newest first, a day at a time: the last week, month or year (`?days=30`), with a button for each reason below. It is worked out from `passings.db` each time the page loads, so it needs no extra storage and reaches back as far as the busy times do. The rows of one headcode at each place are one run of that train, and a run is unusual if it is:
 
 - a one-off: Z in the headcode (1Z50, 6Z94), a special or a train planned at short notice
 - a test train: 1Q, 2Q or 3Q
@@ -188,16 +190,21 @@ python3 unusual.py                       # the last 30 days
 python3 unusual.py --days 365 path/to/passings.db
 ```
 
-## Map
+## Live page
 
-`http://localhost:1857/map` (linked from the header) draws the same trains over a plain grey background map. Click a train to see, beside the map, its service, operator, lateness and where it calls, with the stops it has passed greyed out. The line it has come along is lit in its type colour.
+`http://localhost:1857/` has the Desborough board, then the trains on a track diagram or on a map (`/?view=map`; the old `/map` address goes there), then a list of them, nearest to Desborough first. On a phone the list, diagram and map take turns. Click a train anywhere to see its service, operator, lateness and where it calls, with the stops it has passed greyed out. On the map the line it has come along is lit in its type colour.
+
+With no trains about, the board shows the last train past Desborough and the next one booked, and the page lists the last few. Those come from `/api/recent?place=...`, which reads `passings.db`, and `trains/next`.
+
+- The board gives the way a train is booked to go, so one on the wrong line still shows the right direction.
+- The diagram is `web/assets/src/js/lib/diagram.js` and the map is `lib/map.js`.
 
 - A train is only known to the signal section it is in, so each segment has one spot on the line. The named places sit where they really are; the segments between two places are spaced evenly between them. A train can be a mile or so from its marker.
 - From Wellingborough to the junction for Corby all four tracks run together, so fast-line trains are drawn west of the line and slow-line trains east of it.
 - The stops come from the train's schedule (`train_info.py`) and are published with the rest of `trains/info`. Which ones it has passed is worked out from where it is on the map, not from the clock: `mark_stops` in `watch_trains.py`.
 - `web/map_route.json` holds where the lines and places are. It is built from OpenStreetMap by `tools/make_map_route.py` (instructions at the top of the script) and only needs rebuilding if the tracked area grows. New segments in `web/segments.json` are placed automatically.
-- The lit line is worked out in `map.js` (`renderTrail`), not recorded: it runs from the edge of the map, or from the train's first stop if that is on the map, to where the train is now. A southbound train south of the junction is taken to have come from Corby if its timetable calls there, otherwise down the main line.
-- The background is Esri's grey canvas map (light or dark to match the page) from `server.arcgisonline.com`, which needs no key. The browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/map.js`.
+- The lit line is worked out in `lib/map.js` (`renderTrail`), not recorded: it runs from the edge of the map, or from the train's first stop if that is on the map, to where the train is now. A southbound train south of the junction is taken to have come from Corby if its timetable calls there, otherwise down the main line.
+- The background is Esri's grey canvas map (light or dark to match the page) from `server.arcgisonline.com`, which needs no key. The browser needs internet access for it. The trains still come from your broker. To use another tile server, change `TILES` in `web/assets/src/js/lib/map.js`.
 
 ## Tests
 

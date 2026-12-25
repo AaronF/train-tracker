@@ -2,93 +2,90 @@
 <html lang="en" class="bg-panel font-sans text-ink">
 <head>
 	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 	<meta name="color-scheme" content="light dark">
 	<title>Busy times · Train tracker</title>
-	<!-- busy.js sets the title and heading to the place chosen. -->
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 
 	<link rel="stylesheet" href="assets/dist/css/main.css">
+	<script src="assets/config.js"></script>
+	<script src="assets/node_modules/mqtt/dist/mqtt.min.js"></script>
 	<script src="assets/dist/js/busy.js"></script>
 </head>
-<body class="leading-[1.4]">
-	<main class="mx-auto max-w-304 px-4 pt-5 pb-8 wide:px-6 wide:pt-8 wide:pb-12">
-		<header class="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-b-2 border-ink pb-4">
-			<h1 class="text-xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-2xl wide:leading-[1.2]" id="heading">Busy times</h1>
-			<div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="/">Track diagram</a>
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="map">Map</a>
-				<a class="text-[0.9375rem] text-muted underline underline-offset-2 hover:text-ink" href="unusual">Unusual trains</a>
-			</div>
+<body class="text-[0.9375rem] leading-[1.4]" data-state="connecting">
+	<div class="relative mx-auto max-w-320 px-4 pb-28 wide:px-[clamp(1rem,4vw,3.5rem)] wide:pb-12">
+		<!-- The same on every page. On a phone the menu is a bar along the bottom. -->
+		<header class="wide:flex wide:items-center wide:gap-8 wide:border-b-2 wide:border-ink">
+			<p class="flex items-center gap-2.5 text-[1.0625rem] font-bold max-wide:hidden"><img class="size-7" src="favicon.svg" alt="">Train tracker</p>
+			<nav class="site-nav" aria-label="Pages">
+				<a class="nav-link" href="/">Live</a>
+				<a class="nav-link" href="busy" aria-current="page">Busy times</a>
+				<a class="nav-link" href="unusual">Unusual</a>
+			</nav>
+			<p class="max-wide:hidden wide:ml-auto flex items-center gap-2 text-muted tabular-nums max-wide:text-sm" role="status">
+				<!-- One lamp of a colour-light signal: green live, yellow caution, red stopped. -->
+				<span class="grid size-4 flex-none place-items-center rounded-full bg-lamp before:size-2 before:rounded-full before:bg-aspect-yellow before:content-[''] in-data-[state=live]:before:bg-aspect-green in-data-[state=offline]:before:bg-aspect-red in-data-[state=error]:before:bg-aspect-red" aria-hidden="true"></span>
+				<span><span id="status_text">Connecting</span><span class="max-wide:hidden" id="status_more"></span></span>
+			</p>
 		</header>
 
-		<!-- Filters sit in one row above the charts and drive all of them. The
-		     place buttons are added by busy.js from the places the API lists. -->
-		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule py-4">
-			<div class="flex flex-wrap gap-x-4 gap-y-3">
-				<div class="inline-flex flex-wrap rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="Place" id="place_filter"></div>
-				<div class="inline-flex rounded-md border border-rule p-0.5 text-[0.9375rem]" role="group" aria-label="Trains to count" id="kind_filter">
+		<main>
+			<!-- The place buttons are added by busy.js from the places the API lists. -->
+			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3.5 pt-4.5 wide:pt-6.5">
+				<h1 class="text-2xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-[1.75rem]" id="heading">Busy times</h1>
+				<div class="segmented" role="group" aria-label="Trains to count" id="kind_filter">
 					<button type="button" class="filter-button" data-kind-group="all" aria-pressed="true">All trains</button>
 					<button type="button" class="filter-button" data-kind-group="passenger" aria-pressed="false">Passenger</button>
 					<button type="button" class="filter-button" data-kind-group="freight" aria-pressed="false">Freight</button>
 				</div>
 			</div>
-			<p class="text-[0.9375rem] text-muted tabular-nums" id="coverage" role="status">Loading</p>
-		</div>
+			<div class="segmented mt-3.5" role="group" aria-label="Place" id="place_filter"></div>
 
-		<p class="py-10 text-muted" id="empty" hidden></p>
+			<p class="py-10 text-muted" id="message" role="status">Loading</p>
 
-		<div id="charts" hidden>
-			<section class="border-b border-rule py-6">
-				<h2 class="font-bold">Trains an hour</h2>
-				<p class="mt-1 text-sm text-muted">Average for each hour of the week, both directions. Hover or tap a square for the figure.</p>
-				<!-- Built by busy.js. The table further down carries the same figures. -->
-				<div class="heat-wrap relative mt-4" id="heatmap" role="img"></div>
-				<div class="mt-3 flex items-center gap-2 text-xs text-muted tabular-nums" aria-hidden="true">
-					<span id="legend_min">0</span>
-					<span class="flex gap-0.5" id="legend_ramp"></span>
-					<span id="legend_max"></span>
-					<span class="ml-4 inline-block size-3 heat-none"></span>
-					<span>No data yet</span>
-				</div>
-			</section>
+			<div class="tabular-nums" id="charts" hidden>
+				<section class="grid gap-x-12 gap-y-5 pt-7.5 pb-7 wide:grid-cols-2">
+					<div>
+						<h2 class="text-muted">Busiest hour</h2>
+						<p class="mt-1 text-2xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-[1.75rem]" id="busiest"></p>
+						<p class="mt-1.5 text-[1.0625rem]" id="busiest_note"></p>
+					</div>
+					<div>
+						<h2 class="text-muted">Quietest</h2>
+						<p class="mt-1 text-2xl leading-[1.2] font-bold tracking-[-0.01em] wide:text-[1.75rem]" id="quietest"></p>
+						<p class="mt-1.5 text-[1.0625rem]" id="quietest_note"></p>
+					</div>
+				</section>
 
-			<section class="border-b border-rule py-6">
-				<h2 class="font-bold">Trains a day</h2>
-				<p class="mt-1 text-sm text-muted">Average for each day of the week, both directions.</p>
-				<ol class="mt-4 grid max-w-160 gap-1.5" id="day_bars"></ol>
-			</section>
+				<section class="border-t border-rule pt-5.5">
+					<h2 class="text-[1.0625rem] font-bold">Trains an hour, and in a day</h2>
+					<p class="mt-0.5 mb-3 text-sm text-muted">Averages, both directions. An empty square means no train ran.<span id="gaps_note"> A striped one has no data yet.</span></p>
+					<!-- relative: keeps the table's hidden words for screen readers inside the scrolling box. -->
+					<div class="relative overflow-x-auto">
+						<table class="heat-table" id="heatmap"></table>
+					</div>
+				</section>
 
-			<section class="border-b border-rule py-6">
-				<h2 class="font-bold">Through the year</h2>
-				<p class="mt-1 text-sm text-muted">Trains each day, both directions, over the last year. Hover or tap a square for the figure.</p>
-				<!-- Built by busy.js: a column per week, Monday at the top. -->
-				<div class="mt-4 overflow-x-auto pb-1" id="calendar" role="img"></div>
-				<div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums" aria-hidden="true">
-					<span id="cal_legend_min">0</span>
-					<span class="flex gap-0.5" id="cal_legend_ramp"></span>
-					<span id="cal_legend_max"></span>
-					<span class="ml-4 inline-block size-3 heat-none"></span>
-					<span>Part of the day missing</span>
-					<span class="ml-4 inline-block size-3 cal-empty"></span>
-					<span>No data</span>
-				</div>
-			</section>
+				<section class="mt-7.5 border-t border-rule pt-5.5">
+					<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+						<div>
+							<h2 class="text-[1.0625rem] font-bold" id="month_heading"></h2>
+							<p class="mt-0.5 text-sm text-muted" id="coverage"></p>
+						</div>
+						<div class="flex gap-2" id="months">
+							<button type="button" class="min-h-10 rounded-md border border-rule px-3.5" id="month_before"></button>
+							<button type="button" class="min-h-10 rounded-md border border-rule px-3.5" id="month_after"></button>
+						</div>
+					</div>
+					<div class="mt-3.5 overflow-x-auto" id="month_scroll">
+						<ol class="day-bars" id="month_days"></ol>
+					</div>
+					<p class="mt-3.5 text-sm text-muted" id="striped_note">Striped days have hours missing.</p>
+				</section>
+			</div>
 
-			<section class="border-b border-rule py-6">
-				<h2 class="font-bold">Busiest hours</h2>
-				<ol class="mt-3 grid gap-1 text-[0.9375rem] tabular-nums" id="busiest"></ol>
-			</section>
-
-			<details class="py-6">
-				<summary class="cursor-pointer font-bold">Figures as a table</summary>
-				<div class="mt-3 overflow-x-auto">
-					<table class="border-collapse text-sm tabular-nums" id="heat_table"></table>
-				</div>
-			</details>
-		</div>
-
-		<div class="heat-tip" id="tip" role="tooltip" hidden></div>
-	</main>
+			<div class="tip" id="tip" role="tooltip" hidden></div>
+		</main>
+	</div>
 </body>
 </html>

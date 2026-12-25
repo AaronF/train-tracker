@@ -37,7 +37,7 @@ object BoardImage {
 		fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics)
 		fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, metrics)
 
-		val size = sp(if (full) 17f else 15f)
+		val size = sp(if (full) 16f else 15f)
 		val pad = dp(if (full) 14f else 8f)
 		val lineHeight = size * 1.3f
 		val amber = context.getColor(R.color.led_amber)
@@ -78,8 +78,8 @@ object BoardImage {
 			canvas.drawRoundRect(0f, 0f, widthPx.toFloat(), height.toFloat(), dp(12f), dp(12f), board)
 		}
 
-		// Columns: position, then headcode with the status at the far right,
-		// and the service on a second line under the headcode.
+		// Columns: position, then headcode and direction with the status at the far right,
+		// and the service on a second line across the whole width.
 		val headX = pad + listOf("Now", "1st", "2nd").maxOf { paint.measureText(it) } + size * 0.6f
 		val right = widthPx - pad
 		val metricsFont = paint.fontMetrics
@@ -93,12 +93,12 @@ object BoardImage {
 			if (row.headcode == null) {
 				canvas.drawText(fitted(row.description, right - headX), headX, baseline(), paint)
 			} else {
-				canvas.drawText(row.headcode, headX, baseline(), paint)
+				canvas.drawText(row.train().orEmpty(), headX, baseline(), paint)
 				ink(if (row.passing) green else amber)
 				canvas.drawText(row.status, right - paint.measureText(row.status), baseline(), paint)
 				top += lineHeight
 				ink(amber)
-				canvas.drawText(fitted(row.description, right - headX), headX, baseline(), paint)
+				canvas.drawText(fitted(row.description, right - pad), pad, baseline(), paint)
 			}
 			top += lineHeight
 		}
